@@ -8,3 +8,7 @@ __pycache__/
 .pytest_cache/
 /papers/
 /firmware/secrets.h
+
+# Recorded datasets contain the recording location: kept local, out of the public repo.
+/data/*
+!/data/README.md
