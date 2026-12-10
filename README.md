@@ -7,7 +7,7 @@ between the two antennas, which sit 0.893 m apart on a rigid rod.
 **Status (2026-12-09):** the outdoor heading is solved offline with `tools/afm.py`:
 **352.7° ± 2.0°**, confirmed (the rod pointed roughly north). RTKLIB's moving-baseline mode
 was about 40° off on the same data, so `afm.py` is the method to build on. For why, see
-[docs/findings.md](docs/findings.md).
+[docs/findings.md](docs/findings.md); for how this compares with the literature, see [docs/research.md](docs/research.md).
 
 ## Layout
 
