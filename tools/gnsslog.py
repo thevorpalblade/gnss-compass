@@ -51,10 +51,16 @@ def msm_gps_tow(frame: bytes):
 
 
 def sentences(buf: bytes, kinds=("GGA", "RMC", "GSV")):
-    """Yield (offset, talker+type, [fields]) for NMEA sentences of the given kinds."""
-    pat = re.compile(rb"\$(G[A-Z])(" + "|".join(kinds).encode() + rb"),([^*\r\n]*)")
+    """Yield (offset, talker+type, [fields]) for checksum-valid NMEA sentences of the given kinds.
+    Sentences can be cut by interleaved RTCM frames or command replies; those fail the checksum."""
+    pat = re.compile(rb"\$((G[A-Z])(" + "|".join(kinds).encode() + rb"),([\x20-\x7e]*?))\*([0-9A-Fa-f]{2})")
     for m in pat.finditer(buf):
-        yield m.start(), (m.group(1) + m.group(2)).decode(), m.group(3).decode("ascii", "replace").split(",")
+        cs = 0
+        for ch in m.group(1):
+            cs ^= ch
+        if cs != int(m.group(5), 16) or b"$" in m.group(1):
+            continue
+        yield m.start(), (m.group(2) + m.group(3)).decode(), m.group(4).decode("ascii").split(",")
 
 
 def first_valid_utc(buf: bytes):

@@ -175,7 +175,10 @@ def load(ds):
     """Prepare (if needed) and load a dataset: (base_obs, rover_obs, azel, baseline_m)."""
     ds = pathlib.Path(ds).resolve()
     meta = json.loads((ds / "meta.json").read_text())
-    work = ROOT / "build" / ds.relative_to(ROOT / "data")
+    if ds.is_relative_to(ROOT / "data"):
+        work = ROOT / "build" / ds.relative_to(ROOT / "data")
+    else:  # e.g. a fresh capture in build/: keep RINEX in a sibling folder
+        work = ds.parent / f"{ds.name}.prep"
     if not (work / "rover.obs").exists():
         subprocess.run([sys.executable, str(ROOT / "tools/prepare.py"), str(ds), str(work)],
                        check=True, capture_output=True)
