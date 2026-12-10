@@ -52,7 +52,7 @@ class Service:
         self.rec.write(role, data)
         if role == "base":
             for s in self.nmea_x.feed(data):
-                self.nmea_out.broadcast(s)
+                self.nmea_out.broadcast(nmea.with_variation(s, self.var.deg))
         for ep in self.dec[role].feed(data):
             for b, r in self.pairer.add(role, ep):
                 self.on_epoch(b, r)

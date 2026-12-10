@@ -27,3 +27,21 @@ class NmeaExtractor:
         i = tail.rfind(b"$")
         self.buf = tail[i:][-KEEP:] if i >= 0 else b""
         return out
+
+
+def with_variation(sentence: bytes, deg) -> bytes:
+    """Fill an RMC sentence's empty magnetic-variation fields with `deg` (east positive), as a marine GPS would.
+    The LC29H leaves them empty, and SignalK would otherwise publish navigation.magneticVariation = null
+    every second, overriding the service's WMM value. Other sentences, or an unknown variation, pass unchanged."""
+    if deg is None or sentence[3:6] != b"RMC":
+        return sentence
+    body = sentence[1:sentence.index(b"*")].decode()
+    f = body.split(",")
+    if len(f) < 12:
+        return sentence
+    f[10], f[11] = f"{abs(deg):.1f}", "E" if deg >= 0 else "W"
+    body = ",".join(f)
+    cs = 0
+    for ch in body.encode():
+        cs ^= ch
+    return f"${body}*{cs:02X}\r\n".encode()

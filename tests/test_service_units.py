@@ -115,3 +115,14 @@ def test_variation_recompute_rules():
     assert v.update((59.34, 18.07, 30.0), t0 + 5 * m) is False    # 1.1 km, 5 min
     assert v.update((59.40, 18.07, 30.0), t0 + 6 * m) is True     # 7.8 km
     assert v.update((59.40, 18.07, 30.0), t0 + 17 * m) is True    # 11 min since last
+
+
+def test_rmc_gets_the_variation_filled_in():
+    out = nmea.with_variation(RMC, -3.456)
+    body = out[1:out.index(b"*")]
+    f = body.split(b",")
+    assert f[10:12] == [b"3.5", b"W"] and f[:10] == RMC[1:].split(b",")[:10]
+    assert out == gnsslog.nmea(body.decode())
+    assert nmea.with_variation(RMC, 7.94).split(b",")[10:12] == [b"7.9", b"E"]
+    assert nmea.with_variation(RMC, None) == RMC
+    assert nmea.with_variation(GGA, 7.9) == GGA

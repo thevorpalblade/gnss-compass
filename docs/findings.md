@@ -139,3 +139,24 @@ Relay firmware (`firmware/`, 358 KB image) on the home network, both receivers o
   `navigation.attitude`, `navigation.rateOfTurn`, `navigation.headingCompass` (swing calibration only, so no
   `headingMagnetic`), `environment.outside.pressure` and `environment.inside.temperature`, all with `$source`
   `gnss-relay.imu`. The hardware test passes with `SIGNALK_URL=http://localhost:3000`.
+
+## Pi service: first run on the laptop (2026-12-10)
+
+The service (`compass/service/`) ran on this laptop against the real relay over WiFi, with a local
+signalk-server holding three data connections: Signal K TCP to the service (2111), NMEA 0183 TCP to the
+service (10110), and Signal K TCP to the relay's IMU (2104). Indoors, so the solver stayed in SEARCH (1
+double difference, flag `count`; `tools/solve.py` live on the relay saw the same).
+
+- **Works:** relay connect, NMEA pass-through (position, course and speed over ground, fix quality, satellites,
+  time, satellites in view all appear in SignalK), WMM variation, status port, SIGTERM shutdown (exit 0,
+  ephemerides saved and reloaded on restart). `record 1` stopped itself after 60 s and wrote base, rover,
+  solutions and the relay's IMU stream (inertial about 106 Hz, magnetometer 39 Hz, pressure 9.3 Hz); `tools/solve.py`
+  replays it.
+- **Fixed on the way:** the LC29H's RMC sentence has empty magnetic-variation fields, and SignalK's parser
+  publishes `navigation.magneticVariation = null` from it every second, overriding the service's WMM value.
+  The pass-through now fills those RMC fields with the WMM value (`nmea.with_variation`), so both sources
+  agree (to 0.05°, the RMC field has one decimal).
+- **End-to-end test lesson:** a fake relay must send base and rover in step, epoch by epoch. Equal byte
+  chunks drift the two streams more than the Pairer's 5 s apart and lose a quarter of the epochs.
+- **Not verified yet:** `navigation.headingTrue` and truth lines live (needs the Q50 antennas outdoors; the
+  end-to-end test covers both on the outdoor recording), and the install on the Pi itself.

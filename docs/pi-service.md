@@ -18,7 +18,7 @@ Add two data connections (Server -> Data Connections):
 | Type | Host | Port | Gives |
 |---|---|---|---|
 | Signal K, TCP | localhost | 2111 | `navigation.headingTrue` (only while the solver tracks), `navigation.magneticVariation` |
-| NMEA 0183, TCP | localhost | 10110 | position, course and speed over ground, fix quality, satellites, time |
+| NMEA 0183, TCP | localhost | 10110 | position, course and speed over ground, fix quality, satellites, time, magnetic variation (the service fills the receiver's empty RMC field with its WMM value) |
 
 Attitude (roll, pitch, rate of turn), pressure and the backup compass come from the relay itself: add a third
 connection, "Signal K, TCP", relay IP, port 2104.
