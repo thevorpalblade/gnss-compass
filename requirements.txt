@@ -1,3 +1,4 @@
 pyserial>=3.5
 numpy>=1.26
 pytest>=8
+pygeomag==1.1.0

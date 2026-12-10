@@ -71,6 +71,11 @@ class Solver:
         self.hold_since = None
         self.n_track = 0
 
+    def reset(self):
+        """Forget integers and lock history, e.g. after a gap in the data."""
+        self.locks = LockMonitor()
+        self._to_search()
+
     def _out(self, t, state, fit, n_dd, systems, ratio=None, flags=()):
         h, r = heading_roll(fit.b, self.cfg)
         sh, sr = _sigmas(fit.b, fit.cov)

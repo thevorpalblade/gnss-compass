@@ -1,0 +1,29 @@
+"""Complete, checksum-valid NMEA sentences (talker G?, e.g. $GNGGA) from a mixed RTCM3 + text stream.
+
+Sentences cut by an interleaved RTCM frame contain non-printable bytes and never match; the tail after the
+last complete match is kept (from its last '$') so a sentence split across reads is found on the next feed."""
+import re
+
+_PAT = re.compile(rb"\$(G[A-Z]{4},[\x20-\x7e]*?)\*([0-9A-F]{2})\r?\n")
+KEEP = 256
+
+
+class NmeaExtractor:
+    def __init__(self):
+        self.buf = b""
+
+    def feed(self, data: bytes) -> list[bytes]:
+        buf = self.buf + data
+        out, end = [], 0
+        for m in _PAT.finditer(buf):
+            body = m.group(1)
+            cs = 0
+            for ch in body:
+                cs ^= ch
+            if b"$" not in body and cs == int(m.group(2), 16):
+                out.append(b"$" + body + b"*" + m.group(2) + b"\r\n")
+            end = m.end()
+        tail = buf[end:]
+        i = tail.rfind(b"$")
+        self.buf = tail[i:][-KEEP:] if i >= 0 else b""
+        return out
