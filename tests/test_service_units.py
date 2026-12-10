@@ -52,8 +52,8 @@ def test_config_missing_file(tmp_path):
         scfg.load(tmp_path / "nope.toml")
 
 
-GGA = gnsslog.nmea("GNGGA,123519.00,5919.8000,N,01804.2000,E,1,12,0.8,30.0,M,0.0,M,,")
-RMC = gnsslog.nmea("GNRMC,123519.00,A,5919.8000,N,01804.2000,E,0.0,0.0,231226,,,A,V")
+GGA = gnsslog.nmea("GNGGA,123519.00,4807.0380,N,01131.0000,E,1,12,0.8,30.0,M,0.0,M,,")
+RMC = gnsslog.nmea("GNRMC,123519.00,A,4807.0380,N,01131.0000,E,0.0,0.0,231226,,,A,V")
 RTCM = b"\xd3\x00\x04\x43\x50\x00\x00\x11\x22\x33"
 
 
