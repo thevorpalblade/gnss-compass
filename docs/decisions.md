@@ -57,12 +57,40 @@ The cost is that the compass depends on the Pi running and on the WiFi link.
 - Delta messages to the local SignalK server: `navigation.headingTrue`, `navigation.attitude` (roll), and pass-through from the receivers' own NMEA: `navigation.position`, `navigation.courseOverGroundTrue`, `navigation.speedOverGround`.
 - Units are radians and m/s, per the SignalK spec.
 
+## Antennas: dual-band helix (ordered 2026-12-10)
+
+The original antennas are L1-only 25 mm patches (spec: 1575 MHz ± 30 MHz, 30 dB down at ± 100 MHz). Outdoors
+the L5-band signals measured 16–20 dB-Hz and never passed the 33 dB-Hz mask, so half the measurements were lost.
+Ordered: two Waveshare Q50 quadrifilar helix antennas (L1/L2/L5 bands), with IPEX 1 (U.FL) to SMA pigtails.
+Mount both identically, same rotation, same cable length.
+
+## Motion and environment sensor: AltIMU-10 v6 on its own Pico W
+
+Pololu AltIMU-10 v6 (LSM6DSO gyro/accelerometer, LIS3MDL magnetometer, LPS22DF barometer; I²C only). Uses:
+gyro support for the GNSS heading, pitch/roll/heave for wind-sensor correction, barometric pressure, and a
+backup magnetic compass (calibrated against the GNSS heading).
+
+- **Own node, not on the Pi or the antenna Pico:** the Pi sits among wiring, which would disturb the
+  magnetometer; on the rod the barometer would feel wind pressure and the magnetometer the relay's electronics.
+  The node goes in a sheltered, magnetically quiet spot on the rigid hull (rotation is the same everywhere on
+  a rigid hull; heave is moved to the masthead with the measured lever arm). Sensor board on a 10–20 cm lead
+  from the Pico.
+- **Second Pico W, same firmware core** as the relay (one C codebase, two programs).
+- **SignalK:** raw 100 Hz motion data goes to the Pi service, which fuses it and publishes finished values;
+  whether pressure goes straight to SignalK is for the sensor-node design.
+
+## Firmware updates: USB now, WiFi later
+
+USB (BOOTSEL or a `bootsel` command on the status port). Keep the image under half the flash so an A/B
+WiFi-update layout can be added later.
+
 ## Sub-projects and order
 
 | # | Sub-project | Status |
 |---|---|---|
 | 1 | Data-rate check | **Done**: 1 Hz fixed |
-| 2 | Heading solver (Python): decode → DD → sphere search init (Li 2018) → integer fix → phase-only tracking filter with length row (Yang 2024) → per-epoch validation | **Next**: design |
-| 3 | Pico WiFi relay firmware (C) | After or parallel to 2 |
+| 2 | Heading solver (Python): decode → DD → sphere search init (Li 2018) → integer fix → phase-only tracking filter with length row (Yang 2024) → per-epoch validation | **Done** (`compass/`); retune when the dual-band antennas arrive |
+| 3 | Pico WiFi relay firmware (C): shared core + `gnss_relay` | **Next**: [spec](superpowers/specs/2026-12-10-pico-relay-design.md) |
+| 3b | Sensor node (second Pico W, AltIMU-10 v6) on the same core | After 3 |
 | 4 | Pi service: TCP input, solver, SignalK deltas, rolling raw log, systemd | After 2 and 3 |
-| 5 | Gyro fusion | Later |
+| 5 | Gyro fusion (data from the sensor node) | After 3b and 4 |
