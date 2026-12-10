@@ -53,3 +53,11 @@ def test_no_position_no_output():
     b.pos_llh = r.pos_llh = None
     sol = Solver(Config()).step(b, r)
     assert sol.heading_deg is None and "no-position" in sol.flags
+def test_compass_view_render():
+    import compass_view
+    from compass.solver import Solution
+    sol = Solution(1000, "TRACK", 352.7, -6.1, 0.4, 0.9, [-0.1, 0.88, -0.09], 0.002, 24, ["C", "E", "G"])
+    txt = compass_view.render(sol, ["TRACK"] * 5 + ["SEARCH"])
+    assert "352.7" in txt and "TRACK" in txt and "24" in txt
+    txt2 = compass_view.render(Solution(2000, "SEARCH", flags=["ratio"]), [])
+    assert "no heading" in txt2 and "ratio" in txt2

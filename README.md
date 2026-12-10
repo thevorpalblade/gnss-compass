@@ -50,9 +50,11 @@ tools/msm_probe.py /dev/ttyACM2 20
 # Record a new dataset (ports change after replugging; check `ls /dev/ttyACM*`)
 tools/capture.py build/new-run 600 --base /dev/ttyACM2 --rover /dev/ttyACM3 --note "outdoor, rod pointing ..."
 
-# Live RTKLIB plus the terminal display (in a second terminal)
+# Live heading view on the laptop (or replay a dataset: compass_view.py DATASET --speed 10)
+tools/compass_view.py --base serial:///dev/ttyACM2 --rover serial:///dev/ttyACM3
+
+# Live RTKLIB moving-baseline (old comparison path)
 tools/run_live.sh ttyACM2 ttyACM3
-tools/compass_view.py build/live/<timestamp>
 
 # Carrier-phase quality check: slips and double-difference drift
 tools/dd_check.py build/<dataset>/base.obs build/<dataset>/rover.obs G
