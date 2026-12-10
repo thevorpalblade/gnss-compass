@@ -64,20 +64,21 @@ the L5-band signals measured 16–20 dB-Hz and never passed the 33 dB-Hz mask, s
 Ordered: two Waveshare Q50 quadrifilar helix antennas (L1/L2/L5 bands), with IPEX 1 (U.FL) to SMA pigtails.
 Mount both identically, same rotation, same cable length.
 
-## Motion and environment sensor: AltIMU-10 v6 on its own Pico W
+## Motion and environment sensor: AltIMU-10 v6 in the relay box
 
 Pololu AltIMU-10 v6 (LSM6DSO gyro/accelerometer, LIS3MDL magnetometer, LPS22DF barometer; I²C only). Uses:
 gyro support for the GNSS heading, pitch/roll/heave for wind-sensor correction, barometric pressure, and a
-backup magnetic compass (calibrated against the GNSS heading).
+backup magnetic compass. Design: [spec](superpowers/specs/2026-12-10-relay-imu-design.md).
 
-- **Own node, not on the Pi or the antenna Pico:** the Pi sits among wiring, which would disturb the
-  magnetometer; on the rod the barometer would feel wind pressure and the magnetometer the relay's electronics.
-  The node goes in a sheltered, magnetically quiet spot on the rigid hull (rotation is the same everywhere on
-  a rigid hull; heave is moved to the masthead with the measured lever arm). Sensor board on a 10–20 cm lead
-  from the Pico.
-- **Second Pico W, same firmware core** as the relay (one C codebase, two programs).
-- **SignalK:** raw 100 Hz motion data goes to the Pi service, which fuses it and publishes finished values;
-  whether pressure goes straight to SignalK is for the sensor-node design.
+- **On the relay Pico, not a separate node** (changed 2026-12-10): the Pico and receivers go in a box inside
+  the boat with only the antennas outside on the rod, so the box can sit somewhere rigid and magnetically
+  quiet. One box, one WiFi link, one firmware, and the receivers' PPS gives the motion samples GPS time.
+  Earlier plan (own Pico W) dropped. Not on the Pi: it sits among wiring.
+- Sensor on a 10–20 cm lead, never soldered onto the Pico (pins 16–20 sit at the WiFi end).
+- The Pico streams raw samples and runs its own attitude filter; it serves its own SignalK deltas (attitude,
+  rate of turn, magnetic heading, pressure). Heave and GNSS fusion run on the Pi.
+- The compass calibrates itself on the Pico against true heading that the Pi service sends straight to the
+  relay (GPS-timestamped `truth` lines), with a manual swing as fallback. No SignalK client on the Pico.
 
 ## Firmware updates: USB now, WiFi later
 
@@ -91,6 +92,6 @@ WiFi-update layout can be added later.
 | 1 | Data-rate check | **Done**: 1 Hz fixed |
 | 2 | Heading solver (Python): decode → DD → sphere search init (Li 2018) → integer fix → phase-only tracking filter with length row (Yang 2024) → per-epoch validation | **Done** (`compass/`); retune when the dual-band antennas arrive |
 | 3 | Pico WiFi relay firmware (C): shared core + `gnss_relay` | **Done**: `firmware/` ([spec](superpowers/specs/2026-12-10-pico-relay-design.md)); manual checklist pending |
-| 3b | Sensor node (second Pico W, AltIMU-10 v6) on the same core | After 3 |
+| 3b | AltIMU-10 v6 in the relay: raw stream, attitude, self-calibrating compass, SignalK | **Next**: [spec](superpowers/specs/2026-12-10-relay-imu-design.md) |
 | 4 | Pi service: TCP input, solver, SignalK deltas, rolling raw log, systemd | After 2 and 3 |
-| 5 | Gyro fusion (data from the sensor node) | After 3b and 4 |
+| 5 | Gyro fusion (raw IMU stream from the relay) | After 3b and 4 |
