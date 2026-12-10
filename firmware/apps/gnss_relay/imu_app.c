@@ -116,6 +116,7 @@ void imu_app_init(void) {
     tb_reset(&tb);
     ahrs_reset(&att);
     if (!settings_load(&cfg)) usb_log("imu: no saved settings, defaults\n");
+    if (cfg.level_pitch != 0 || cfg.level_roll != 0) snprintf(level_msg, sizeof level_msg, "saved");
     cal_from_settings();
     mc_bins_reset(&bins);
     i2cb_init(IMU_SDA_PIN, IMU_SCL_PIN, IMU_I2C_HZ);
