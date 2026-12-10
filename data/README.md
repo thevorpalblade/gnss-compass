@@ -29,6 +29,7 @@ matching path under `build/` and are never stored here.
 | `indoor-hard/…_windows_7min-truncated` | 7.5 min | 10–13 dB SNR mismatch between the antennas; RTKLIB produces false fixes at 4.18 m |
 | `indoor-hard/…_big-window_3min` (2026-12-10) | 3 min | Big window: 25 common satellites but only about 2 clean ones per epoch, 41–47% slips. `afm.py` declines |
 | `indoor-hard/…_big-window-moved_3min` (2026-12-10) | 3 min | Moved slightly; worse: 58–65% slips, under 1 clean satellite per epoch |
+| `indoor-hard/…_big-window_56min` (2026-12-10) | 56 min | Long run at the big window (placement inferred): about 25 common satellites, 1.8 clean per epoch (max 6), 47–55% slips. `afm.py` declines in every window. Starts with a stale buffered GGA |
 | `single/…_first-msm7_1min` | 1 min | The first MSM7 capture, from one receiver |
 
 ## Adding a dataset
