@@ -12,3 +12,4 @@ __pycache__/
 # Recorded datasets contain the recording location: kept local, out of the public repo.
 /data/*
 !/data/README.md
+.venv/

@@ -38,7 +38,7 @@
 - **Variation:** WMM2025 via `pygeomag`; recompute every 10 min or after 5 km.
 - **Location privacy:** this repo is public. No recordings, coordinates of the user's location or WiFi names in
   commits. Tests use NOAA's published test points and the generic synthetic position (59.33, 18.07).
-- **Tests:** run with `python3 -m pytest -q -p no:asyncio` (no pytest-asyncio: async tests call
+- **Tests:** run with `.venv/bin/python -m pytest -q -p no:asyncio` (dev venv made with `uv venv .venv`) (no pytest-asyncio: async tests call
   `asyncio.run`). Dataset-based tests skip when `data/` is absent.
 - Commit after each task. Every commit message ends with:
   ```
@@ -211,7 +211,7 @@ def test_variation_recompute_rules():
     assert v.update((59.40, 18.07, 30.0), t0 + 17 * m) is True    # 11 min since last
 ```
 
-Run: `python3 -m pytest tests/test_service_units.py -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_units.py -q -p no:asyncio`
 Expected: FAIL, `ModuleNotFoundError: No module named 'compass.service'`
 
 - [ ] **Step 2: Solver.reset and requirements**
@@ -228,8 +228,7 @@ Append to `requirements.txt`:
 ```
 pygeomag==1.1.0
 ```
-Install it: `python3 -m pip install --user pygeomag==1.1.0`. If the system Python refuses (PEP 668),
-install into the venv the tests use, or with `--break-system-packages` only if the user agrees.
+Install it into the dev venv: `uv pip install --python .venv/bin/python -r requirements.txt`.
 
 - [ ] **Step 3: config.py**
 
@@ -474,7 +473,7 @@ class Variation:
 
 - [ ] **Step 5: Run the tests**
 
-Run: `python3 -m pytest tests/test_service_units.py -q -p no:asyncio && python3 -m pytest -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_units.py -q -p no:asyncio && .venv/bin/python -m pytest -q -p no:asyncio`
 Expected: the new file passes (24 tests), and the full suite still passes.
 
 - [ ] **Step 6: Commit**
@@ -600,7 +599,7 @@ def test_recorder_times_out_and_records_imu(tmp_path):
     asyncio.run(main())
 ```
 
-Run: `python3 -m pytest tests/test_service_io.py -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_io.py -q -p no:asyncio`
 Expected: FAIL, `ImportError: cannot import name 'outputs'`
 
 - [ ] **Step 2: outputs.py**
@@ -785,7 +784,7 @@ In `test_recorder_writes_a_dataset` the first `status()` is checked before any r
 
 - [ ] **Step 4: Run the tests**
 
-Run: `python3 -m pytest tests/test_service_io.py -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_io.py -q -p no:asyncio`
 Expected: 5 passed.
 
 If `test_line_server_drops_a_client_that_stops_reading` is flaky (the kernel absorbing more than expected),
@@ -989,7 +988,7 @@ def test_service_reconnects_and_tracks_again(tmp_path):
     assert len(headings(after)) >= 10
 ```
 
-Run: `python3 -m pytest tests/test_service_e2e.py -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_e2e.py -q -p no:asyncio`
 Expected: FAIL, `ModuleNotFoundError: No module named 'compass.service.app'`
 
 - [ ] **Step 2: app.py**
@@ -1262,15 +1261,15 @@ if __name__ == "__main__":
 
 - [ ] **Step 4: Run the tests**
 
-Run: `python3 -m pytest tests/test_service_e2e.py -q -p no:asyncio`
+Run: `.venv/bin/python -m pytest tests/test_service_e2e.py -q -p no:asyncio`
 Expected: 2 passed, in under a minute.
 
 If the e2e heading count is below 10, check first that pairing works at the fake relay's pace: count
 `svc.recent` against the 727 epochs `tools/solve.py` gets on this dataset. If many epochs are lost, raise
 `steps` (smaller chunks). Don't lower the thresholds.
 
-Then: `python3 -m pytest -q -p no:asyncio` (all green) and
-`python3 -m compass.service --config /nonexistent` (prints `config error: cannot read ...`, exit code 2).
+Then: `.venv/bin/python -m pytest -q -p no:asyncio` (all green) and
+`.venv/bin/python -m compass.service --config /nonexistent` (prints `config error: cannot read ...`, exit code 2).
 
 - [ ] **Step 5: Commit**
 
@@ -1505,7 +1504,7 @@ Stop the service (SIGTERM: it saves ephemerides and exits 0) and the SignalK ser
 outdoors, the Pi itself).
 
 ```bash
-python3 -m pytest -q -p no:asyncio
+.venv/bin/python -m pytest -q -p no:asyncio
 git add docs/findings.md
 git commit -m "Pi service: laptop run against the relay and a local SignalK server
 
