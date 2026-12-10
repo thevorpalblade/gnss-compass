@@ -135,4 +135,7 @@ Relay firmware (`firmware/`, 358 KB image) on the home network, both receivers o
 - Desk swing completes and saves, but the result is not a valid compass calibration: a 2.4:1 ellipse means the
   field varied across the desk (laptop, desk iron). A swing needs a magnetically clean spot; on the boat the
   truth calibration replaces it.
-- SignalK delivery to a real server is not tested yet (needs a SignalK server; skipped test).
+- SignalK: a local signalk-server (npm) with a "Signal K, TCP" data connection to port 2104 shows
+  `navigation.attitude`, `navigation.rateOfTurn`, `navigation.headingCompass` (swing calibration only, so no
+  `headingMagnetic`), `environment.outside.pressure` and `environment.inside.temperature`, all with `$source`
+  `gnss-relay.imu`. The hardware test passes with `SIGNALK_URL=http://localhost:3000`.
