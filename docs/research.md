@@ -88,9 +88,13 @@ figures as indicative.
 - **Open sky:** 100 % fixed, heading **0.1°**, pitch 0.4°. Urban: 0.36° heading. Under heavy obstruction, plain LAMBDA and single-epoch C-LAMBDA nearly never fix.
 - **Key idea, "C-Dynamics":** seed each epoch's initial baseline from the *previous* epoch's heading and pitch plus the known length (`b0 = R·l·[cos θ sin ψ, cos θ cos ψ, sin θ]`) instead of the single-point position. This raised the fix rate from 52.6 % to 84.4 %. Good initial coordinates matter more than the search method.
 
-### Yang et al. 2024, IEEE TIM 73:1003414 ([abstract](https://ieeexplore.ieee.org/document/10462220/); full text paywalled)
-- Length as a Kalman pseudo-observation. The gain is largest with a single system and a high elevation mask: GPS-only fix rate rises from 59 % to 84 % static and from 42 % to 74 % dynamic. With GPS+BDS the gain is small, but the ratio values rise a lot.
-
+### Yang et al. 2024, IEEE TIM 73:1003414 ([IEEE](https://ieeexplore.ieee.org/document/10462220/); read via institutional access, local copy in `papers/`)
+- Model: double-differenced phase plus code in a Kalman filter, **single-epoch mode**, MLAMBDA, ratio test threshold 3. Slips are detected with LLI, the geometry-free combination, Melbourne–Wübbena and the previous ambiguities.
+- **The length constraint is one extra linearised row in `H`:** `s ≈ (b0/s0)·b`, with `σ` added to `R`. The linearisation point `b0` is **the previous successfully fixed epoch**.
+  This is the same mechanism as RTKLIB's moving-baseline constraint, which the paper itself mentions. The difference is that RTKLIB linearises about the current float and drops the constraint while the float is uncertain.
+- Hardware is geodetic (Trimble NetR9, choke-ring-class antennas) on 7.99 m (static) and 1.23 m (vehicle) baselines.
+  With a 10° mask the constraint makes no difference (96 % fixed, 0.02° yaw). It helps only when satellites are scarce: at a 40° mask, the GPS-only fix rate goes from 59.7 % to 84.4 % and yaw RMS from 2.3° to 0.8°.
+- **What this means for us:** the length constraint is a cheap add-on once a fix exists, linearised about the last *fixed* baseline. It does not rescue a filter whose float solution depends on code measurements as poor as ours, which is consistent with what RTKLIB did on our data.
 ### Li, Cui, Zhao, Lu 2018, *Sensors* 18:2114 ([open access](https://www.mdpi.com/1424-8220/18/7/2114)): the journal version of the ION 2017 paper
 - **This is our method, published.** It is code-free and float-free: a sphere of known radius, a 2-D (pitch, heading) grid, and for each candidate the residual `v = rem(u_dd·b/λ − frac(φ_dd))` per double difference. Each residual is weighted by `||e^j − e^i||` (eqs. 15–19), and the score is the mean-square residual (MSR). Ambiguities then come straight from `round(u_dd·b/λ − frac(φ_dd))` (eq. 20), and the precise baseline is recomputed from them.
 - **Grid steps:** `Δθ < 0.25λ/l` and `Δφ < 0.25λ/(l cos θ)` (eqs. 24, 27). For l = 0.893 m on L1 that means **steps under 3.0°**.
@@ -108,7 +112,7 @@ figures as indicative.
 - Heading from a *moving* single antenna using time-differenced carrier phase. This doesn't apply to a static compass. Useful only for its Doppler-aided slip detection.
 
 ### Not obtained
-- *Measurement* 2024 (S0263224124013770), Yang et al. IEEE TIM 2024 and the ION 2017 full text are paywalled and not on academia.edu. Li 2018 above covers the ION work. Not obtained.
+- *Measurement* 2024 (S0263224124013770) and the ION 2017 full text (Li 2018 covers the ION work).
 
 ## Design conclusions for this project
 
