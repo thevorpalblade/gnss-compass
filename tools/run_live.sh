@@ -2,7 +2,8 @@
 # Live RTKLIB moving-baseline. Enables MSM7 on both receivers, then runs rtkrcv in the
 # foreground (Ctrl-C to stop). Solutions + raw logs go to build/live/<UTC timestamp>/,
 # which is a ready-made dataset folder (base.rtcm3, rover.rtcm3) once you add meta.json.
-# Watch it from another terminal with:  tools/compass_view.py build/live/<timestamp>
+# Output: build/live/<timestamp>/live.pos (RTKLIB format). The live heading view now uses
+# the new solver instead: tools/compass_view.py --base ... --rover ...
 #
 # Usage: tools/run_live.sh BASE_PORT ROVER_PORT        e.g. ttyACM2 ttyACM3
 set -euo pipefail
@@ -19,5 +20,5 @@ mkdir -p "$run"
       "$ROOT/config/rtkrcv-live.conf.in"; } > "$run/rtkrcv.conf"
 
 python3 "$ROOT/tools/enable_msm.py" "/dev/$base" "/dev/$rover"
-echo "running rtkrcv -> $run   (watch: tools/compass_view.py $run)"
+echo "running rtkrcv -> $run   (solutions in $run/live.pos)"
 cd "$run" && exec "$RTKRCV" -s -nc -o "$run/rtkrcv.conf"
