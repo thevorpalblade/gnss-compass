@@ -1622,9 +1622,11 @@ def test_recovers_heading_noiseless_and_noisy():
         for noise in (0.0, 0.03):
             res, dd = run(az, tilt, noise)
             assert res.accepted, (az, tilt, noise, res.reasons)
-            assert geo.angdiff(geo.azimuth_deg(res.fit.b), az) < 0.5
-            assert abs(geo.tilt_deg(res.fit.b) - tilt) < 1.0
-            assert np.all(np.abs(dd.phi - res.N - dd.u @ res.fit.b / dd.lam) < 0.15)
+            b_true = b_of(az, tilt)
+            assert np.array_equal(res.N, np.round(dd.phi - dd.u @ b_true / dd.lam))  # exact integers
+            tol = 0.5 if noise == 0 else 1.5      # DD noise 0.06 cycles -> heading sigma ~0.33 deg
+            assert geo.angdiff(geo.azimuth_deg(res.fit.b), az) < tol
+            assert abs(geo.tilt_deg(res.fit.b) - tilt) < 2 * tol
 
 
 def test_rejects_too_few_rows():
