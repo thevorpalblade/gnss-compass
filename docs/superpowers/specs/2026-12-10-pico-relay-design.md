@@ -31,12 +31,12 @@ with no USB cable, and the hardware test suite below passes.
 |---|---|
 | Language / SDK | C, Pico SDK **2.3.1**, pinned into `third_party/pico-sdk` by a script (the laptop's `~/pico` 1.5.1 is left alone) |
 | Structure | One main loop, lwIP raw API in polling mode, no RTOS |
-| Network | Joins the boat's existing WiFi; hostname `gnss-compass` via mDNS; DHCP (a router reservation is the fallback) |
+| Network | Joins the first reachable network from a list in `secrets.h` (up to 4, e.g. home for development and the boat); hostname `gnss-compass` via mDNS; DHCP (a router reservation is the fallback) |
 | Ports | TCP 2101 base, 2102 rover, 2100 status |
 | Clients | Up to 3 TCP clients per receiver port, plus USB; all get every byte; anything any client sends goes to the receiver |
 | USB | Three CDC serial ports: log, base, rover |
 | Updates | USB (BOOTSEL, or the `bootsel` command on port 2100). Keep WiFi updates possible later |
-| Secrets | `firmware/secrets.h`, gitignored; `secrets.example.h` committed with placeholders |
+| Secrets | `firmware/secrets.h`, gitignored: the network list (names and passwords); `secrets.example.h` committed with placeholders |
 
 ## Structure
 
@@ -98,7 +98,9 @@ the WiFi join in the background; after about 2 s send `$PAIR432,1` and `$PAIR436
 **WiFi:**
 - Short stalls: TCP connections survive; the rings cover the gap.
 - Link lost: clients are dropped; rings keep filling (oldest overwritten); rejoin with backoff 1 s to 30 s.
-- Not connected for 10 minutes: reboot (clears stuck WiFi-chip state).
+- Several networks: try the last one that worked first, then the others in list order; a join that fails or takes
+  more than 30 s moves to the next. The backoff applies after a full pass through the list.
+- Not connected to any network for 10 minutes: reboot (clears stuck WiFi-chip state).
 - Consumers reconnect themselves. The Pi service (sub-project 4) needs a reconnect loop; `compass.io.live`
   currently raises on a closed stream.
 
@@ -112,7 +114,7 @@ received data = streaming.
 
 ```
 > status
-uptime 12345 s  reset watchdog=no  wifi up rssi -61 dBm  ip 192.168.1.47
+uptime 12345 s  reset watchdog=no  wifi up ssid boat-net rssi -61 dBm  ip 192.168.1.47
 base  bytes_in 3.1M  last_msm 0.4 s  clients 2  usb yes  dropped 0  enabled_at 2.1 s
 rover bytes_in 3.0M  last_msm 0.4 s  clients 1  usb no   dropped 0  enabled_at 2.1 s
 > bootsel

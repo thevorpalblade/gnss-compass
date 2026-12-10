@@ -16,7 +16,7 @@
 - Board `pico_w`. Base receiver: UART0, TX GP16, RX GP17. Rover: UART1, TX GP4, RX GP5. 115200 8N1.
 - Ports: TCP 2100 status, 2101 base, 2102 rover. Up to 3 TCP clients per receiver port. USB CDC 0 log, 1 base, 2 rover.
 - Hostname `gnss-compass` (DHCP and mDNS).
-- WiFi credentials only in `firmware/secrets.h` (gitignored). Never commit them, never print them, never put them in docs or memory.
+- WiFi networks (up to 4: home for development, the boat) only in `firmware/secrets.h` (gitignored). Never commit them, never print them, never put them in docs or memory.
 - Bytes pass through unchanged; the relay only reads them to detect MSM7 frames.
 - Firmware image must stay under 1 MB (half the flash) for a later A/B update layout.
 - `stdio` UART and USB are disabled (`pico_enable_stdio_uart/usb 0`): UART0 is a receiver port, and USB is our own 3-CDC device.
@@ -146,8 +146,11 @@ Expected: ends with `pico-sdk 2.3.1 ready in .../third_party/pico-sdk`
 #ifndef FW_SECRETS_H
 #define FW_SECRETS_H
 
-#define WIFI_SSID "your-network-name"
-#define WIFI_PASSWORD "your-password"
+/* Up to 4 networks, tried in this order (the last one that worked is tried first after a dropout). */
+#define WIFI_NETWORKS {                                   \
+    {"first-network-name", "first-network-password"},     \
+    {"second-network-name", "second-network-password"},   \
+}
 /* CYW43_COUNTRY_xxx from cyw43_country.h. WORLDWIDE works everywhere but may not use channels 12-13. */
 #define WIFI_COUNTRY CYW43_COUNTRY_WORLDWIDE
 
@@ -994,6 +997,7 @@ Claude-Session: https://claude.ai/code/session_01AgQoQt7D6TJ7hkD2gEFngo"
 bool net_init(void);               /* WiFi chip + lwIP; false if the chip failed */
 void net_poll(uint32_t now_ms);    /* join/rejoin with backoff, mDNS on link up */
 bool net_up(void);
+const char *net_ssid(void);        /* network in use (or being tried); never the password */
 int net_rssi(void);                /* dBm, 0 if unknown */
 void net_ip(char *out, size_t cap);
 uint32_t net_down_ms(uint32_t now_ms);
@@ -1020,7 +1024,15 @@ uint32_t net_down_ms(uint32_t now_ms);
 #define BACKOFF_MIN_MS 1000u
 #define BACKOFF_MAX_MS 30000u
 
+typedef struct {
+    const char *ssid, *pass;
+} wifi_net_t;
+static const wifi_net_t NETS[] = WIFI_NETWORKS;
+#define N_NETS ((int)(sizeof NETS / sizeof NETS[0]))
+_Static_assert(N_NETS >= 1 && N_NETS <= 4, "WIFI_NETWORKS needs 1 to 4 entries");
+
 static bool up, tried, mdns_added;
+static int cur, last_good = -1, tried_in_pass;
 static uint32_t attempt_ms, backoff_ms = BACKOFF_MIN_MS, down_since_ms;
 
 static struct netif *sta(void) { return &cyw43_state.netif[CYW43_ITF_STA]; }
@@ -1036,6 +1048,7 @@ void net_poll(uint32_t now) {
     if (ls == CYW43_LINK_UP) {
         if (!up) {
             up = true;
+            last_good = cur;
             backoff_ms = BACKOFF_MIN_MS;
             if (!mdns_added) {
                 mdns_resp_init();
@@ -1046,25 +1059,42 @@ void net_poll(uint32_t now) {
             }
             char ip[20];
             net_ip(ip, sizeof ip);
-            usb_log("wifi up, ip %s, %s.local\n", ip, FW_HOSTNAME);
+            usb_log("wifi up on %s, ip %s, %s.local\n", NETS[cur].ssid, ip, FW_HOSTNAME);
         }
         return;
     }
     if (up) {
         up = false;
         down_since_ms = now;
+        tried_in_pass = 0;
         usb_log("wifi down (status %d)\n", ls);
     }
     bool joining = tried && (ls == CYW43_LINK_JOIN || ls == CYW43_LINK_NOIP) && now - attempt_ms < JOIN_TIMEOUT_MS;
     if (joining) return;
-    if (!tried || now - attempt_ms >= backoff_ms) {
-        if (tried) backoff_ms = backoff_ms * 2 > BACKOFF_MAX_MS ? BACKOFF_MAX_MS : backoff_ms * 2;
-        tried = true;
-        attempt_ms = now;
-        usb_log("wifi joining (last status %d)\n", ls);
-        cyw43_arch_wifi_connect_async(WIFI_SSID, WIFI_PASSWORD, CYW43_AUTH_WPA2_MIXED_PSK);
+    /* Move through the list without waiting; back off only after a full pass. */
+    bool pass_done = tried_in_pass >= N_NETS;
+    if (tried && pass_done && now - attempt_ms < backoff_ms) return;
+    if (pass_done) {
+        backoff_ms = backoff_ms * 2 > BACKOFF_MAX_MS ? BACKOFF_MAX_MS : backoff_ms * 2;
+        tried_in_pass = 0;
     }
+    if (tried_in_pass == 0) {
+        cur = last_good >= 0 ? last_good : 0;
+    } else {
+        cur = (cur + 1) % N_NETS;
+    }
+    if (tried) {  /* abandon the previous join before starting the next one */
+        cyw43_arch_disable_sta_mode();
+        cyw43_arch_enable_sta_mode();
+    }
+    tried = true;
+    tried_in_pass++;
+    attempt_ms = now;
+    usb_log("wifi joining %s (last status %d)\n", NETS[cur].ssid, ls);
+    cyw43_arch_wifi_connect_async(NETS[cur].ssid, NETS[cur].pass, CYW43_AUTH_WPA2_MIXED_PSK);
 }
+
+const char *net_ssid(void) { return NETS[cur].ssid; }
 
 bool net_up(void) { return up; }
 
@@ -1424,9 +1454,9 @@ static void status_cmd(const char *line, char *out, size_t cap) {
     uint32_t now = sys_now_ms();
     char ip[20] = "-";
     if (wifi_chip) net_ip(ip, sizeof ip);
-    size_t n = (size_t)snprintf(out, cap, "uptime %lu s  reset watchdog=%s  wifi %s rssi %d dBm  ip %s\n",
+    size_t n = (size_t)snprintf(out, cap, "uptime %lu s  reset watchdog=%s  wifi %s ssid %s rssi %d dBm  ip %s\n",
                                 (unsigned long)(now / 1000), sys_watchdog_reset() ? "yes" : "no",
-                                net_up() ? "up" : "down", net_rssi(), ip);
+                                net_up() ? "up" : "down", wifi_chip ? net_ssid() : "-", net_rssi(), ip);
     for (int i = 0; i < N_RX && n < cap; i++) {
         char msm[16] = "never", en[16] = "never";
         if (rx[i].any_msm) tenths(msm, sizeof msm, now - rx[i].last_msm_ms);
@@ -1801,7 +1831,9 @@ Claude-Session: https://claude.ai/code/session_01AgQoQt7D6TJ7hkD2gEFngo"
 
 - [ ] **Step 1: Real secrets and build**
 
-Write `firmware/secrets.h` from `secrets.example.h` with the boat WiFi credentials the user gave in chat. Do not echo it. Then check that git ignores it, and build:
+Write `firmware/secrets.h` from `secrets.example.h` with two entries: a placeholder for the user's home network first
+(`"HOME-SSID", "HOME-PASSWORD"`), then the boat network the user gave in chat. Do not echo the file. Ask the user to
+edit the home entry themselves; do not ask for that password in chat. Only build once they say it's done. Then check that git ignores it, and build:
 ```bash
 git check-ignore -q firmware/secrets.h && echo ignored
 scripts/build_firmware.sh
@@ -1816,7 +1848,7 @@ dev=$(lsblk -rno NAME,LABEL | awk '$2=="RPI-RP2"{print "/dev/"$1}')
 m=$(lsblk -no MOUNTPOINT "$dev"); [ -n "$m" ] || { udisksctl mount -b "$dev" >/dev/null; m=$(lsblk -no MOUNTPOINT "$dev"); }
 cp build/firmware/gnss_relay.uf2 "$m/" && sync
 ```
-Expected: within about 10 s, `ls /dev/serial/by-id/ | grep -i relay` lists three interfaces (`if00`, `if02`, `if04`), and the log port (`if00`) prints `wifi up, ip ..., gnss-compass.local`. The relay is on the boat WiFi, so this laptop must be on the same network to reach it.
+Expected: within about 10 s, `ls /dev/serial/by-id/ | grep -i relay` lists three interfaces (`if00`, `if02`, `if04`), and the log port (`if00`) prints `wifi up on <home network>, ip ..., gnss-compass.local`.
 
 - [ ] **Step 3: Hardware tests**
 
@@ -1829,6 +1861,7 @@ Expected: 7 passed. If mDNS doesn't resolve on this laptop (nss-mdns not install
 
 Then run the manual checklist and record the results in `docs/findings.md`:
 1. Turn the WiFi access point off for 30 s and back on. Clients reconnect, `status` shows wifi up, and `reset watchdog=no`.
+   With a second network in the list, turn the first one off for longer: the relay should join the second within about a minute, and `status` shows its name.
 2. Pull the rover's V wire for 10 s and restore it. `status` shows the rover `SILENT` while it's off, then `enables` goes up by one and MSM resumes.
 3. Overnight: `tools/capture.py build/relay-soak 28800 --base tcp://gnss-compass.local:2101 --rover tcp://gnss-compass.local:2102 --note "relay soak"`. Then `tools/solve.py build/relay-soak` should show no missing epochs beyond WiFi outages.
 
