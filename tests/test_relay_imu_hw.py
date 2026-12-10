@@ -35,13 +35,18 @@ def test_sensor_present():
 
 
 def test_raw_stream_rates_and_crc():
+    """Rates from the GPS timestamps. The chips' own oscillators are a few percent off nominal (measured:
+    gyro +1.7 %, mag -1.9 %, baro -7 %), so allow 10 %; what matters is that no sample is skipped."""
     fr = frames.Decoder().feed(read(2103, 10.5))
-    n = {k: sum(1 for t, _ in fr if t == k) for k in (frames.INERTIAL, frames.MAGNETIC, frames.PRESSURE)}
-    assert abs(n[frames.INERTIAL] / 10 - 104) < 104 * 0.02 + 1, n
-    assert abs(n[frames.MAGNETIC] / 10 - 40) < 40 * 0.02 + 1, n
-    assert abs(n[frames.PRESSURE] / 10 - 10) < 10 * 0.02 + 1, n
-    t = [v[0] for k, v in fr if k == frames.INERTIAL]
-    assert all(b > a for a, b in zip(t, t[1:]))
+    for kind, nominal in ((frames.INERTIAL, 104), (frames.MAGNETIC, 40), (frames.PRESSURE, 10)):
+        t = [v[0] for k, v in fr if k == kind]
+        assert len(t) > nominal * 8, (kind, len(t))
+        assert all(b > a for a, b in zip(t, t[1:])), kind
+        gaps = sorted(b - a for a, b in zip(t, t[1:]))
+        median = gaps[len(gaps) // 2]
+        rate = (len(t) - 1) / ((t[-1] - t[0]) / 1e6)
+        assert abs(rate - nominal) < 0.1 * nominal, (kind, rate)
+        assert gaps[-1] < 1.6 * median, (kind, "skipped sample", gaps[-1], median)
 
 
 def test_pps_locks():

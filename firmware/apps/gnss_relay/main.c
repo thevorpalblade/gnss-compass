@@ -114,8 +114,8 @@ int main(void) {
     if (wifi_chip) {
         for (int i = 0; i < N_RX; i++) ss_start(&srv[i], TCP_PORT[i], &ring[i], on_client_rx, (void *)(intptr_t)i);
         status_start(STATUS_TCP_PORT, status_cmd);
-        ss_start(&srv_raw, IMU_TCP_PORT, imu_app_ring_raw(), NULL, NULL);
-        ss_start(&srv_sk, SK_TCP_PORT, imu_app_ring_sk(), NULL, NULL);
+        if (!ss_start(&srv_raw, IMU_TCP_PORT, imu_app_ring_raw(), NULL, NULL)) usb_log("port %d: listen failed\n", IMU_TCP_PORT);
+        if (!ss_start(&srv_sk, SK_TCP_PORT, imu_app_ring_sk(), NULL, NULL)) usb_log("port %d: listen failed\n", SK_TCP_PORT);
     }
 
     static uint8_t tmp[512];
