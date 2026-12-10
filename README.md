@@ -32,7 +32,13 @@ python3 -m pytest -q                    # about 30 s
 ## Common tasks
 
 ```sh
-# Heading from a recorded dataset (the method that works)
+# Heading solver (compass/): replay a dataset; summary + per-epoch JSONL in build/solve/
+tools/solve.py data/outdoor/2026-12-09_static-north_12min
+
+# Heading solver live (serial or tcp://host:port)
+tools/solve.py --base serial:///dev/ttyACM2 --rover serial:///dev/ttyACM3
+
+# Windowed AFM reference (the first method that worked; kept for comparison)
 tools/afm.py data/outdoor/2026-12-09_static-north_12min
 
 # RTKLIB moving-baseline on the same data, for comparison
