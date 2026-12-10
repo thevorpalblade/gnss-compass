@@ -107,3 +107,15 @@ epoch after the masks. Availability is 3% (28 of 727 epochs). The true-versus-fa
 separation in the ratio test is weak at this satellite count, so more outdoor data is the
 main need before trusting these values; the sphere search's ratio is not a strong
 discriminator here.
+
+## Pico W relay: first hardware run (2026-12-10)
+
+Relay firmware (`firmware/`, 358 KB image) on the home network, both receivers on a desk:
+
+- Joined WiFi and both receivers sent MSM7 within seconds; raw output enabled automatically at 2.0 s after boot.
+- All 7 hardware tests (`tests/test_relay_hw.py`) passed: both ports stream, three clients get identical bytes,
+  command round trip, status port, automatic re-enable after a client switched raw output off, two minutes of
+  `tools/solve.py` over WiFi with every 1 s epoch paired, and USB matching TCP with commands over USB.
+- No dropped clients or lost bytes during the run.
+- Still to do: the manual checklist (WiFi off and on, switching networks, pulling a receiver's power) and an
+  overnight soak over WiFi.

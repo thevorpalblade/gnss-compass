@@ -44,6 +44,13 @@ tools/afm.py data/outdoor/2026-12-09_static-north_12min
 # RTKLIB moving-baseline on the same data, for comparison
 tools/rtklib_movingbase.sh data/outdoor/2026-12-09_static-north_12min
 
+# Relay firmware (Pico W): build, then flash build/firmware/gnss_relay.uf2 (docs/hardware.md)
+scripts/build_firmware.sh
+scripts/test_firmware.sh            # host unit tests of the firmware logic
+tools/solve.py --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102
+tools/capture.py build/new-run 600 --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102 --note "..."
+GNSS_RELAY_HOST=RELAY_IP python3 -m pytest tests/test_relay_hw.py -v -p no:asyncio   # relay hardware tests
+
 # Check one receiver: firmware, MSM7 enable, RTCM summary
 tools/msm_probe.py /dev/ttyACM2 20
 

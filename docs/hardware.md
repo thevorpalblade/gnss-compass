@@ -32,6 +32,25 @@ Notes:
   which drops `-mcpu=cortex-m0plus`.
 - The Pico W's LED is driven by the wireless chip, so a flashing LED means user firmware is running. In BOOTSEL mode it stays off.
 
+## Pico W relay firmware (replaces the USB bridge)
+
+Source in `firmware/` (spec: `docs/superpowers/specs/2026-12-10-pico-relay-design.md`). Wiring is unchanged.
+
+- Build: `scripts/build_firmware.sh` (fetches Pico SDK 2.3.1 into `third_party/` on first use, and builds its own
+  picotool if none is installed). Needs `firmware/secrets.h`: copy `secrets.example.h` and fill in up to 4 WiFi
+  networks and the country (`CYW43_COUNTRY_SWEDEN` here). It's gitignored.
+- Flash: hold BOOTSEL while plugging in, or send `bootsel` to port 2100, then copy
+  `build/firmware/gnss_relay.uf2` onto `RPI-RP2`.
+- Network: TCP 2101 base, 2102 rover (up to 3 clients each, two-way), 2100 status (`status`, `bootsel`,
+  `reboot`). Hostname `gnss-compass.local` via mDNS.
+- This laptop has no `.local` resolver (no avahi/nss-mdns), so use the relay's IP; the `status` line shows it,
+  and so does a direct mDNS query. On the Pi, install `avahi-daemon` + `libnss-mdns`, or give the relay a DHCP
+  reservation.
+- USB: three serial ports. Stable names are `/dev/serial/by-id/usb-gps_compass_GNSS_relay_<serial>-if00` (log),
+  `-if02` (base) and `-if04` (rover). The log port only shows events (WiFi up/down, raw-output enables).
+- LED: slow blink = no WiFi; double blink = WiFi up, no clients; mostly on = streaming.
+- Back to the plain USB bridge: flash `uart-bridge-pico_w.uf2` (above).
+
 ## Host
 
 - Arch Linux: install `kernel-modules-hook`. Otherwise a kernel upgrade without a reboot leaves `cdc_acm`

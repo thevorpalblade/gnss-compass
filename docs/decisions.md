@@ -90,7 +90,7 @@ WiFi-update layout can be added later.
 |---|---|---|
 | 1 | Data-rate check | **Done**: 1 Hz fixed |
 | 2 | Heading solver (Python): decode → DD → sphere search init (Li 2018) → integer fix → phase-only tracking filter with length row (Yang 2024) → per-epoch validation | **Done** (`compass/`); retune when the dual-band antennas arrive |
-| 3 | Pico WiFi relay firmware (C): shared core + `gnss_relay` | **Next**: [spec](superpowers/specs/2026-12-10-pico-relay-design.md) |
+| 3 | Pico WiFi relay firmware (C): shared core + `gnss_relay` | **Done**: `firmware/` ([spec](superpowers/specs/2026-12-10-pico-relay-design.md)); manual checklist pending |
 | 3b | Sensor node (second Pico W, AltIMU-10 v6) on the same core | After 3 |
 | 4 | Pi service: TCP input, solver, SignalK deltas, rolling raw log, systemd | After 2 and 3 |
 | 5 | Gyro fusion (data from the sensor node) | After 3b and 4 |
