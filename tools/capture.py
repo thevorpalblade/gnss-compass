@@ -30,10 +30,11 @@ def enable_msm(s):
         time.sleep(0.3)
 
 
-def worker(port, path, secs, st):
+def worker(port, path, secs, st, enable=True):
     s = open_port(port)
     with open(path, "wb", buffering=0) as f:
-        enable_msm(s)
+        if enable:
+            enable_msm(s)
         end, tail = time.time() + secs, b""
         while time.time() < end:
             select.select([s.fileno()], [], [], 0.2)
@@ -60,6 +61,7 @@ def main():
     ap.add_argument("--base", required=True)
     ap.add_argument("--rover", required=True)
     ap.add_argument("--baseline", type=float, default=0.893)
+    ap.add_argument("--imu", help="tcp://relay:2103 raw IMU stream (optional)")
     ap.add_argument("--note", default="", help="free text for meta.json (environment, heading truth, ...)")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
@@ -72,6 +74,12 @@ def main():
         t.start()
         states.append((role, port, st))
         threads.append(t)
+    if a.imu:
+        st = {"acks": {}, "fix": "-", "sats": 0, "bytes": 0}
+        t = threading.Thread(target=worker, args=(a.imu, out / "imu.bin", a.seconds, st, False), daemon=True)
+        t.start()
+        states.append(("imu", a.imu, st))
+        threads.append(t)
     try:
         t0 = time.time()
         while any(t.is_alive() for t in threads):
@@ -83,7 +91,8 @@ def main():
         print("stopped early")
     meta = {"date": started.date().isoformat(), "utc_start": started.strftime("%H:%M:%S"),
             "baseline_m": a.baseline, "environment": a.note, "truth": {"heading_deg": None},
-            "files": {"base.rtcm3": f"receiver on {a.base}", "rover.rtcm3": f"receiver on {a.rover}"},
+            "files": {"base.rtcm3": f"receiver on {a.base}", "rover.rtcm3": f"receiver on {a.rover}",
+                      **({"imu.bin": f"raw IMU frames from {a.imu}"} if a.imu else {})},
             "heading_convention": "direction from base antenna to rover antenna, degrees true"}
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     print(f"wrote {out}; edit meta.json (truth, environment) before moving it under data/")
