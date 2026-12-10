@@ -15,4 +15,13 @@
 #define WATCHDOG_MS 8000u
 #define WIFI_REBOOT_MS (10u * 60u * 1000u)
 
+#define IMU_SDA_PIN 14       /* I2C1 */
+#define IMU_SCL_PIN 15
+#define IMU_I2C_HZ 400000
+#define PPS_PIN 18
+#define IMU_TCP_PORT 2103
+#define SK_TCP_PORT 2104
+#define IMU_RING_SIZE 16384u
+#define SK_RING_SIZE 8192u
+
 #endif

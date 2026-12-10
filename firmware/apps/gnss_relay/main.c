@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "imu_app.h"
 #include "hardware/irq.h"
 #include "hardware/uart.h"
 #include "net.h"
@@ -28,6 +29,7 @@ static rx_t rx[N_RX];
 static stream_server_t srv[N_RX];
 static uint32_t scan_cur[N_RX], usb_cur[N_RX], usb_lost[N_RX];
 static bool wifi_chip;
+static stream_server_t srv_raw, srv_sk;
 
 static void uart0_irq(void) {
     while (uart_is_readable(uart0)) ring_put(&ring[0], (uint8_t)uart_getc(uart0));
@@ -72,8 +74,9 @@ static void tenths(char *out, size_t cap, uint32_t ms) {
 }
 
 static void status_cmd(const char *line, char *out, size_t cap) {
+    if (imu_app_command(line, out, cap)) return;
     if (strcmp(line, "status") != 0) {
-        snprintf(out, cap, "commands: status bootsel reboot\n");
+        snprintf(out, cap, "commands: status imu truth orient level magcal bootsel reboot\n");
         return;
     }
     uint32_t now = sys_now_ms();
@@ -105,11 +108,14 @@ int main(void) {
     rx_init(&rx[1]);
     uart_setup(0, uart0_irq, UART0_IRQ);
     uart_setup(1, uart1_irq, UART1_IRQ);
+    imu_app_init();
 
     wifi_chip = net_init();
     if (wifi_chip) {
         for (int i = 0; i < N_RX; i++) ss_start(&srv[i], TCP_PORT[i], &ring[i], on_client_rx, (void *)(intptr_t)i);
         status_start(STATUS_TCP_PORT, status_cmd);
+        ss_start(&srv_raw, IMU_TCP_PORT, imu_app_ring_raw(), NULL, NULL);
+        ss_start(&srv_sk, SK_TCP_PORT, imu_app_ring_sk(), NULL, NULL);
     }
 
     static uint8_t tmp[512];
@@ -151,6 +157,15 @@ int main(void) {
             } else {
                 usb_cur[i] = ring_head(&ring[i]);
             }
+        }
+        if (rx[0].rmc_new) {
+            rx[0].rmc_new = false;
+            imu_app_on_rmc(rx[0].rmc, time_us_64());
+        }
+        imu_app_poll(time_us_64());
+        if (wifi_chip) {
+            ss_pump(&srv_raw);
+            ss_pump(&srv_sk);
         }
         if (wifi_chip) {
             status_poll(now);
