@@ -461,7 +461,7 @@ add_executable(gnss_relay apps/gnss_relay/main.c)
 target_include_directories(gnss_relay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/gnss_relay)
 target_link_libraries(gnss_relay fw_core)
 target_compile_definitions(gnss_relay PRIVATE
-  CYW43_HOST_NAME=\"${RELAY_HOSTNAME}\" FW_HOSTNAME=\"${RELAY_HOSTNAME}\" FW_USB_PRODUCT=\"GNSS relay\")
+  CYW43_HOST_NAME=\"${RELAY_HOSTNAME}\" FW_HOSTNAME=\"${RELAY_HOSTNAME}\" "FW_USB_PRODUCT=\"GNSS relay\"")
 pico_enable_stdio_usb(gnss_relay 0)
 pico_enable_stdio_uart(gnss_relay 0)
 pico_add_extra_outputs(gnss_relay)

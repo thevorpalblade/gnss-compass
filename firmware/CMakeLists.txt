@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pico_w CACHE STRING "Board")
+if(NOT PICO_SDK_PATH)
+  set(PICO_SDK_PATH ${CMAKE_CURRENT_LIST_DIR}/../third_party/pico-sdk)
+endif()
+include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
+project(gps_compass_firmware C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+
+if(NOT EXISTS ${CMAKE_CURRENT_LIST_DIR}/secrets.h)
+  message(FATAL_ERROR "firmware/secrets.h is missing: copy firmware/secrets.example.h "
+                      "to firmware/secrets.h and fill in the WiFi network name and password")
+endif()
+
+# Shared core; sources are compiled into each app (INTERFACE library).
+add_library(fw_core INTERFACE)
+target_sources(fw_core INTERFACE
+  ${CMAKE_CURRENT_LIST_DIR}/core/usb_cdc.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/usb_descriptors.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/sys.c)
+target_include_directories(fw_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/core)
+target_link_libraries(fw_core INTERFACE
+  pico_stdlib pico_cyw43_arch_lwip_poll pico_lwip_mdns tinyusb_device hardware_watchdog pico_unique_id)
+
+set(RELAY_HOSTNAME gnss-compass)
+add_executable(gnss_relay apps/gnss_relay/main.c)
+target_include_directories(gnss_relay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/gnss_relay)
+target_link_libraries(gnss_relay fw_core)
+target_compile_definitions(gnss_relay PRIVATE
+  CYW43_HOST_NAME=\"${RELAY_HOSTNAME}\" FW_HOSTNAME=\"${RELAY_HOSTNAME}\" "FW_USB_PRODUCT=\"GNSS relay\"")
+pico_enable_stdio_usb(gnss_relay 0)
+pico_enable_stdio_uart(gnss_relay 0)
+pico_add_extra_outputs(gnss_relay)
