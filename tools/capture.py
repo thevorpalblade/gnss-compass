@@ -5,16 +5,23 @@ Enables MSM7 + ephemeris on both ($PAIR432,1 / $PAIR436,1, not saved to flash: t
 receivers forget them at power-off), then logs each raw stream (RTCM3 + NMEA) to
 OUT/base.rtcm3 and OUT/rover.rtcm3, writes a meta.json stub, and prints status every 10 s.
 
-Usage: capture.py OUT SECONDS --base /dev/ttyACM0 --rover /dev/ttyACM1 [--baseline 0.893]
+Usage: capture.py OUT SECONDS --base PORT --rover PORT [--baseline 0.893]
+       PORT is a device (/dev/ttyACM1), serial:///dev/ttyACM1, or tcp://gnss-compass.local:2101
 """
-import argparse, datetime, json, pathlib, re, sys, threading, time
-import serial
+import argparse, datetime, json, pathlib, re, select, sys, threading, time
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 import gnsslog  # noqa: E402
+from compass import io as cio  # noqa: E402
 
 GGA = re.compile(rb"\$GNGGA,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,(\d),(\d+)")
 ACK = re.compile(rb"\$PAIR001,(43[26]),(\d)")
+
+
+def open_port(port):
+    return cio.open_stream(port if "://" in port else f"serial://{port}")
 
 
 def enable_msm(s):
@@ -24,12 +31,16 @@ def enable_msm(s):
 
 
 def worker(port, path, secs, st):
-    with serial.Serial(port, 115200, timeout=0.2) as s, open(path, "wb", buffering=0) as f:
-        s.reset_input_buffer()
+    s = open_port(port)
+    with open(path, "wb", buffering=0) as f:
         enable_msm(s)
         end, tail = time.time() + secs, b""
         while time.time() < end:
-            chunk = s.read(4096)
+            select.select([s.fileno()], [], [], 0.2)
+            try:
+                chunk = s.read_some()
+            except ConnectionError:
+                break
             if not chunk:
                 continue
             f.write(chunk)
