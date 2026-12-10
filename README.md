@@ -71,6 +71,10 @@ tools/run_live.sh ttyACM2 ttyACM3
 
 # Carrier-phase quality check: slips and double-difference drift
 tools/dd_check.py build/<dataset>/base.obs build/<dataset>/rover.obs G
+
+# Pi service (runs on the Pi; on this laptop for testing): docs/pi-service.md
+python3 -m compass.service --config deploy/gnss-compass.example.toml --state-dir build/service
+printf 'status\n' | nc localhost 2110
 ```
 
 Heading convention: the direction **from the base antenna to the rover antenna**, in degrees true. Pitch is positive when the rover end is higher.

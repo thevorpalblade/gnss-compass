@@ -1,0 +1,19 @@
+# /etc/gnss-compass.toml: the Pi service's settings (docs/pi-service.md).
+relay_host = "192.168.1.129"      # the relay's IP (or gnss-compass.local if mDNS resolves on the Pi)
+rover_side = "starboard"          # side of the rover antenna: "port" or "starboard" (required)
+heading_offset_deg = 0.0          # mounting correction: rod not exactly athwartships
+
+# Defaults, change only if needed:
+# relay_base_port = 2101
+# relay_rover_port = 2102
+# relay_status_port = 2100
+# relay_imu_port = 2103
+# signalk_port = 2111             # SignalK data connection: "Signal K", TCP, localhost:2111
+# nmea_port = 10110               # SignalK data connection: "NMEA 0183", TCP, localhost:10110
+# status_port = 2110              # `nc PI 2110`: status | record MINUTES | record stop
+# state_dir = "/var/lib/gnss-compass"
+# max_record_min = 120
+# truth_max_sigma_deg = 1.0
+
+# [solver]                        # any compass.config.Config field, e.g.
+# baseline_m = 0.893
