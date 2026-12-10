@@ -832,6 +832,7 @@ import pytest
 
 from compass import io
 from compass.orbits import EphStore
+from compass.receiver import ReceiverDecoder, gnsslog
 from compass.service import config as scfg
 from compass.service.app import Service
 
@@ -840,12 +841,30 @@ pytestmark = pytest.mark.skipif(not DATASET.exists(), reason="needs the local ou
 TRUTH_AZ = 352.65          # tools/solve.py median on this dataset
 
 
-class FakeRelay:
-    """Base/rover ports stream the dataset in proportional chunks; the status port answers truth lines."""
+def epoch_batches(buf: bytes) -> dict:
+    """Split a recording into per-epoch byte batches {tow_ms: bytes}, cut at RTCM frame ends, so the fake relay
+    can send base and rover in step, one epoch at a time, as the real relay does."""
+    dec = ReceiverDecoder(lambda *a, **k: None)
+    out, prev, tow = {}, 0, 0
+    for off, _mt, fr in gnsslog.iter_frames(buf):
+        end = off + len(fr)
+        eps = dec.feed(buf[prev:end])
+        if eps:
+            tow = eps[-1].tow_ms
+        out[tow] = out.get(tow, b"") + buf[prev:end]
+        prev = end
+    out[tow] = out.get(tow, b"") + buf[prev:]
+    return out
 
-    def __init__(self, steps=400, pause=0.01, first_fraction=1.0):
-        self.data = {r: (DATASET / f"{r}.rtcm3").read_bytes() for r in ("base", "rover")}
-        self.steps, self.pause, self.first_fraction = steps, pause, first_fraction
+
+class FakeRelay:
+    """Base/rover ports stream the dataset epoch by epoch, in step; the status port answers truth lines.
+    first_fraction < 1 cuts the first session short (the relay closes), to test reconnecting."""
+
+    def __init__(self, pause=0.005, first_fraction=1.0):
+        self.batches = {r: epoch_batches((DATASET / f"{r}.rtcm3").read_bytes()) for r in ("base", "rover")}
+        self.tows = sorted(set(self.batches["base"]) | set(self.batches["rover"]))
+        self.pause, self.first_fraction = pause, first_fraction
         self.sessions = {"base": 0, "rover": 0}
         self.truth_lines = []
         self.finished = asyncio.Event()
@@ -860,10 +879,8 @@ class FakeRelay:
         async def handle(reader, writer):
             self.sessions[role] += 1
             frac = self.first_fraction if self.sessions[role] == 1 else 1.0
-            data = self.data[role][:int(len(self.data[role]) * frac)]
-            n = len(data)
-            for i in range(self.steps):
-                writer.write(data[n * i // self.steps:n * (i + 1) // self.steps])
+            for tow in self.tows[:int(len(self.tows) * frac)]:
+                writer.write(self.batches[role].get(tow, b""))
                 await writer.drain()
                 await asyncio.sleep(self.pause)
             if frac == 1.0:
@@ -921,8 +938,8 @@ def test_service_end_to_end(tmp_path):
         ready = asyncio.Event()
         task = asyncio.create_task(svc.run(ready))
         await ready.wait()
-        sk_r, _ = await asyncio.open_connection("127.0.0.1", svc.sk.port)
-        nm_r, _ = await asyncio.open_connection("127.0.0.1", svc.nmea_out.port)
+        sk_r, sk_w = await asyncio.open_connection("127.0.0.1", svc.sk.port)     # keep the writers:
+        nm_r, nm_w = await asyncio.open_connection("127.0.0.1", svc.nmea_out.port)  # a dropped one closes
         st_r, st_w = await asyncio.open_connection("127.0.0.1", svc.status.port)
         sk, nm = [], []
         collectors = [asyncio.create_task(collect(sk_r, sk)), asyncio.create_task(collect(nm_r, nm))]
@@ -937,6 +954,8 @@ def test_service_end_to_end(tmp_path):
         stop_reply = (await asyncio.wait_for(st_r.readline(), 2)).decode()
         svc.stop()
         await task
+        sk_w.close()
+        nm_w.close()
         for c in collectors:
             c.cancel()
         relay.close()
@@ -968,7 +987,7 @@ def test_service_reconnects_and_tracks_again(tmp_path):
         ready = asyncio.Event()
         task = asyncio.create_task(svc.run(ready))
         await ready.wait()
-        sk_r, _ = await asyncio.open_connection("127.0.0.1", svc.sk.port)
+        sk_r, sk_w = await asyncio.open_connection("127.0.0.1", svc.sk.port)
         sk = []
         col = asyncio.create_task(collect(sk_r, sk))
         mark = None
@@ -979,6 +998,7 @@ def test_service_reconnects_and_tracks_again(tmp_path):
         await asyncio.sleep(0.5)
         svc.stop()
         await task
+        sk_w.close()
         col.cancel()
         relay.close()
         return svc.reconnects, relay.sessions, sk[mark or 0:]
@@ -1264,9 +1284,9 @@ if __name__ == "__main__":
 Run: `.venv/bin/python -m pytest tests/test_service_e2e.py -q -p no:asyncio`
 Expected: 2 passed, in under a minute.
 
-If the e2e heading count is below 10, check first that pairing works at the fake relay's pace: count
-`svc.recent` against the 727 epochs `tools/solve.py` gets on this dataset. If many epochs are lost, raise
-`steps` (smaller chunks). Don't lower the thresholds.
+The fake relay sends base and rover one epoch at a time, in step (`epoch_batches`). Splitting the files into
+equal byte chunks instead drifts them more than the Pairer's 5 s apart and loses epochs. Keep every
+`open_connection` writer referenced: a writer that gets garbage-collected closes its socket.
 
 Then: `.venv/bin/python -m pytest -q -p no:asyncio` (all green) and
 `.venv/bin/python -m compass.service --config /nonexistent` (prints `config error: cannot read ...`, exit code 2).
