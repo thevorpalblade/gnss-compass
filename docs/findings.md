@@ -63,3 +63,47 @@
 - Quectel staff on their forum say the same: LC29H outputs RTCM raw data at 1 Hz only, and configurable RTCM rates belong to higher-tier modules (LG29xP, LGx80P) ([thread](https://forums.quectel.com/t/increase-local-corrections-to-10hz-in-moving-baseline-application/58032), [thread](https://forums.quectel.com/t/is-there-a-way-to-change-lc29h-bs-rtcm-oupput-rate/56981)).
 - Line load at 1 Hz is about 2.7 KB/s, 23 % of 115200 baud.
 - **Consequence:** the carrier-phase heading updates at 1 Hz. Faster output has to come from the gyro, propagating between GNSS epochs. The base receiver was set back to `$PAIR050,1000`; nothing was saved to flash.
+
+## Heading solver tuning (2026-12-10)
+
+Final defaults in `compass/config.py`, replayed with `tools/solve.py`:
+
+| Dataset | Epochs | TRACK | Availability | Median heading | False fixes |
+|---|---|---|---|---|---|
+| indoor-hard/2026-12-09_window_rover-cold-start_10min | 127 | 0 | 0% | – | 0 |
+| indoor-hard/2026-12-09_windows_7min-truncated | 417 | 0 | 0% | – | 0 |
+| indoor-hard/2026-12-10_big-window-moved_3min | 181 | 0 | 0% | – | 0 |
+| indoor-hard/2026-12-10_big-window_3min | 181 | 0 | 0% | – | 0 |
+| indoor-hard/2026-12-10_big-window_56min | 3366 | 0 | 0% | – | 0 |
+| outdoor/2026-12-09_static-north_12min | 727 | 28 | 3% | 352.7° | 0 |
+| outdoor/2026-12-09_static-north_1min-partial | 48 | 0 | 0% | – | 0 |
+| outdoor/2026-12-09_static-north_2min | 99 | 0 | 0% | – | 0 |
+| outdoor/2026-12-09_static-north_30s | 30 | 0 | 0% | – | 0 |
+
+Changed from the spec's starting values:
+
+- `ratio_min` 1.3 → **1.5**. With 1.3 the outdoor 12-min set had a false fix at 17:19:20 UTC
+  (ratio 1.40, heading 23°): a wrong but self-consistent integer set that passed the length,
+  residual and tilt checks and was tracked for 25 s (22 false epochs). The true fix at
+  17:17:11 had ratio 1.45, so 1.5 alone removed both.
+- `elev_mask_deg` 15 → **10**. On top of `ratio_min=1.5` it brings back a true fix
+  (median 352.7°, matching `afm.py`) with no false fixes on any dataset.
+
+Rejected (each tried one at a time, over all datasets):
+
+| Change | False fixes (all sets) | Outdoor good segment |
+|---|---|---|
+| defaults from spec | 22 | tracks, 351.4° |
+| `ratio_min=1.8` | 0 | no heading |
+| `agree_n=4` / `5` | 26 / 25 | locks onto the false 23° solution |
+| `cn0_mask=35` | 59 (false fixes appear on indoor sets) | 21 epochs |
+| `res_rms_max_cyc=0.07` | 0 | no heading |
+| `len_tol_m=0.02` | 13 | locks onto 23° |
+| `ratio_min=1.5` + `grid_step_deg=1.5`, `stack_k=10`, `cn0_mask=30` or `hold_min_sats=4` | 0 | no heading |
+
+**Caveats.** The margin is thin: the chosen threshold sits between one false fix (1.40) and
+one true fix (1.45) on a single outdoor recording, with only ~12 double differences per
+epoch after the masks. Availability is 3% (28 of 727 epochs). The true-versus-false
+separation in the ratio test is weak at this satellite count, so more outdoor data is the
+main need before trusting these values; the sphere search's ratio is not a strong
+discriminator here.

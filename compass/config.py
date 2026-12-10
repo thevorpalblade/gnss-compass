@@ -5,14 +5,14 @@ from dataclasses import dataclass
 class Config:
     baseline_m: float = 0.893
     # masks
-    elev_mask_deg: float = 15.0
+    elev_mask_deg: float = 10.0
     cn0_mask: float = 33.0
     # search
     grid_step_deg: float = 2.5
     max_tilt_deg: float = 45.0
     stack_k: int = 5
     stack_spread_deg: float = 10.0
-    ratio_min: float = 1.3
+    ratio_min: float = 1.5
     # least squares / validation
     sigma_phase_cyc: float = 0.02
     sigma_len_m: float = 0.01
