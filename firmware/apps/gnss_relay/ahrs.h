@@ -6,6 +6,7 @@
 typedef struct {
     float q[4], bias[3];
     float kp, ki, kmag, kimag;
+    float agree_s;      /* seconds the compass and filter heading have agreed within 10 deg */
     float rot_rate;     /* rad/s about NED down: + = turning to starboard */
     bool initialised;
 } ahrs_t;

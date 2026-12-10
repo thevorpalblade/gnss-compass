@@ -5,6 +5,8 @@ Boat frame FRD, world NED, q rotates boat vectors into NED. The accelerometer gi
 import math
 
 G0 = 9.80665
+BIAS_LEARN_MAX = math.radians(10)   # learn the gyro offset only once the compass and filter roughly agree,
+BIAS_LEARN_HOLD = 10.0              # ... and have for this many seconds (start-up slewing has settled)
 
 
 def wrap(a):
@@ -47,6 +49,7 @@ class Mahony:
         self.q = None
         self.bias = [0.0, 0.0, 0.0]
         self.rot_rate = 0.0
+        self.agree_s = 0.0
 
     def init(self, acc):
         n = math.sqrt(acc[0] ** 2 + acc[1] ** 2 + acc[2] ** 2)
@@ -69,10 +72,13 @@ class Mahony:
         c = [self.kp * e[i] for i in range(3)]
         if mag_psi is not None:
             d = wrap(mag_psi - math.atan2(R[3], R[0]))
+            self.agree_s = self.agree_s + dt if abs(d) < BIAS_LEARN_MAX else 0.0
+            learn = self.agree_s > BIAS_LEARN_HOLD   # a large or recent error is slewing, not gyro offset
             for i in range(3):
                 em = d * R[6 + i]          # heading error about NED down, in the boat frame
                 c[i] += self.kmag * em
-                self.bias[i] += self.kimag * em * dt   # learns the gyro offset gravity can't see
+                if learn:
+                    self.bias[i] += self.kimag * em * dt   # learns the gyro offset gravity can't see
         wx, wy, wz = (gyro[i] + self.bias[i] + c[i] for i in range(3))
         w, x, y, z = q
         dq = (-x * wx - y * wy - z * wz, w * wx + y * wz - z * wy,

@@ -4,6 +4,8 @@
 
 #define G0 9.80665f
 #define PI_F 3.14159265358979f
+#define BIAS_LEARN_MAX (10.0f * PI_F / 180.0f)   /* learn the offset only once compass and filter agree, */
+#define BIAS_LEARN_HOLD 10.0f                    /* ... and have for this many seconds */
 
 static float wrapf(float a) {
     a = fmodf(a + PI_F, 2 * PI_F);
@@ -51,10 +53,12 @@ void ahrs_update(ahrs_t *s, const float g[3], const float a[3], float dt, bool h
     for (int i = 0; i < 3; i++) c[i] = s->kp * e[i];
     if (has_mag) {
         float d = wrapf(mag_psi - atan2f(R[3], R[0]));
+        s->agree_s = fabsf(d) < BIAS_LEARN_MAX ? s->agree_s + dt : 0.0f;
+        bool learn = s->agree_s > BIAS_LEARN_HOLD;   /* a large or recent error is slewing, not gyro offset */
         for (int i = 0; i < 3; i++) {
             float em = d * R[6 + i];          /* heading error about NED down, boat frame */
             c[i] += s->kmag * em;
-            s->bias[i] += s->kimag * em * dt; /* learns the gyro offset gravity can't see */
+            if (learn) s->bias[i] += s->kimag * em * dt; /* learns the gyro offset gravity can't see */
         }
     }
     float wx = g[0] + s->bias[0] + c[0], wy = g[1] + s->bias[1] + c[1], wz = g[2] + s->bias[2] + c[2];

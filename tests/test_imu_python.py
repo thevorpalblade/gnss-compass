@@ -83,6 +83,23 @@ def test_mahony_compass_learns_vertical_gyro_offset():
     assert abs(math.degrees(f.bias[2]) + 0.8) < 0.05
 
 
+def test_mahony_no_offset_windup_while_slewing_to_compass():
+    """Filter starts at yaw 0, compass says 140 deg: swinging round must not wind up the gyro offset."""
+    s = sim.boat(60, seed=9, turn_dps=0, roll_deg=0, pitch_deg=0, wobble=0, A=A_TRUE, b=B_TRUE)
+    cal = {"A": A_TRUE, "b": B_TRUE, "dip": math.radians(DIP)}
+    f, worst = ahrs.Mahony(), 0.0
+    for k in range(len(s["t"])):
+        m = s["mag"][k]
+        if f.q is None:
+            f.init(s["acc"][k])
+            f.q = ahrs.quat_from_euler(0, 0, magcal.heading(cal, m, 0, 0) - 2.44)   # start 140 deg off
+        r, p, _ = f.euler()
+        f.update(s["gyro"][k], s["acc"][k], 1 / 104, magcal.heading(cal, m, p, r))
+        worst = max(worst, abs(f.bias[2]))
+    assert math.degrees(worst) < 0.1
+    assert abs(math.degrees(ahrs.wrap(f.euler()[2] - magcal.heading(cal, s["mag"][-1], 0, 0)))) < 1
+
+
 def truth_samples(s, step=104, att_noise_deg=0.2, seed=2):
     rng = np.random.default_rng(seed)
     n = math.radians(att_noise_deg)
