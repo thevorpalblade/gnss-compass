@@ -1556,6 +1556,13 @@ target_sources(fw_core INTERFACE
 ```cmake
 add_executable(gnss_relay apps/gnss_relay/main.c apps/gnss_relay/receiver.c)
 ```
+and append strict warnings for our own sources only:
+```cmake
+
+# Strict warnings for our own sources only (SDK sources are compiled into the same target).
+file(GLOB FW_OWN_SOURCES ${CMAKE_CURRENT_LIST_DIR}/core/*.c ${CMAKE_CURRENT_LIST_DIR}/apps/*/*.c)
+set_source_files_properties(${FW_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
+```
 
 - [ ] **Step 5: Build and re-run the host tests**
 

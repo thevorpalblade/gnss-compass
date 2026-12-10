@@ -18,13 +18,17 @@ add_library(fw_core INTERFACE)
 target_sources(fw_core INTERFACE
   ${CMAKE_CURRENT_LIST_DIR}/core/usb_cdc.c
   ${CMAKE_CURRENT_LIST_DIR}/core/usb_descriptors.c
-  ${CMAKE_CURRENT_LIST_DIR}/core/sys.c)
+  ${CMAKE_CURRENT_LIST_DIR}/core/sys.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/ring.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/net.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/stream_server.c
+  ${CMAKE_CURRENT_LIST_DIR}/core/status.c)
 target_include_directories(fw_core INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/core)
 target_link_libraries(fw_core INTERFACE
   pico_stdlib pico_cyw43_arch_lwip_poll pico_lwip_mdns tinyusb_device hardware_watchdog pico_unique_id)
 
 set(RELAY_HOSTNAME gnss-compass)
-add_executable(gnss_relay apps/gnss_relay/main.c)
+add_executable(gnss_relay apps/gnss_relay/main.c apps/gnss_relay/receiver.c)
 target_include_directories(gnss_relay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/gnss_relay)
 target_link_libraries(gnss_relay fw_core)
 target_compile_definitions(gnss_relay PRIVATE
@@ -32,3 +36,7 @@ target_compile_definitions(gnss_relay PRIVATE
 pico_enable_stdio_usb(gnss_relay 0)
 pico_enable_stdio_uart(gnss_relay 0)
 pico_add_extra_outputs(gnss_relay)
+
+# Strict warnings for our own sources only (SDK sources are compiled into the same target).
+file(GLOB FW_OWN_SOURCES ${CMAKE_CURRENT_LIST_DIR}/core/*.c ${CMAKE_CURRENT_LIST_DIR}/apps/*/*.c)
+set_source_files_properties(${FW_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
