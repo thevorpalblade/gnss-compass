@@ -63,6 +63,7 @@ static bool level_active;
 static uint64_t level_end;
 static double level_sum[3];
 static int level_n;
+static char level_msg[64] = "never run";
 static volatile uint64_t pps_edge_us;
 static volatile bool pps_pending;
 
@@ -174,22 +175,35 @@ static void on_inertial(const imu_sample_t *s, uint64_t now_us) {
     if (level_active) {
         float raw[3] = {s->a[0] * ACC_SCALE, s->a[1] * ACC_SCALE, s->a[2] * ACC_SCALE}, o[3];
         orient_apply(cfg.orient, raw, o);
-        float gn = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
-        if (gn > 0.5f * DEG) {
+        float c[3] = {g[0] + att.bias[0], g[1] + att.bias[1], g[2] + att.bias[2]};   /* offset-corrected */
+        float gn = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+        if (gn > 5.0f * DEG) {
             level_active = false;
-            usb_log("imu: level aborted (moving)\n");
+            snprintf(level_msg, sizeof level_msg, "aborted: moving (%.1f deg/s)", (double)(gn / DEG));
+            usb_log("imu: level %s\n", level_msg);
         } else {
             for (int i = 0; i < 3; i++) level_sum[i] += o[i];
             level_n++;
             if (now_us >= level_end) {
                 double ax = level_sum[0] / level_n, ay = level_sum[1] / level_n, az = level_sum[2] / level_n;
                 double n = sqrt(ax * ax + ay * ay + az * az);
-                cfg.level_roll = (float)atan2(-ay, -az);
-                cfg.level_pitch = (float)asin(ax / n);
+                double lr = atan2(-ay, -az), lp = asin(ax / n);
                 level_active = false;
-                ahrs_reset(&att);
-                save();
-                usb_log("imu: level trim pitch %.2f roll %.2f deg\n", (double)(cfg.level_pitch / DEG), (double)(cfg.level_roll / DEG));
+                if (fabs(lr) > 20 * DEG || fabs(lp) > 20 * DEG) {
+                    snprintf(level_msg, sizeof level_msg, "refused: tilt %.0f/%.0f deg, check orient",
+                             lp / DEG, lr / DEG);
+                } else {
+                    cfg.level_roll = (float)lr;
+                    cfg.level_pitch = (float)lp;
+                    float bias[3];   /* restart the attitude, keep the learned gyro offsets */
+                    memcpy(bias, att.bias, sizeof bias);
+                    ahrs_reset(&att);
+                    memcpy(att.bias, bias, sizeof bias);
+                    save();
+                    snprintf(level_msg, sizeof level_msg, "done from %d samples", level_n);
+                    usb_log("imu: level trim pitch %.2f roll %.2f deg\n", (double)(cfg.level_pitch / DEG),
+                            (double)(cfg.level_roll / DEG));
+                }
             }
         }
     }
@@ -393,14 +407,15 @@ static void status(char *out, size_t cap) {
     snprintf(out, cap,
              "imu %s  gyro %.1f Hz  mag %.1f Hz  baro %.1f Hz  restarts %lu\n"
              "time %s  pps %lu  jitter %u us  drift %.1f ppm\n"
-             "orient %d %d %d / %d %d %d / %d %d %d  level pitch %.2f roll %.2f\n"
+             "orient %d %d %d / %d %d %d / %d %d %d  level pitch %.2f roll %.2f (%s)\n"
              "attitude roll %.2f pitch %.2f heading %.1f deg  rot %.2f deg/s\n"
              "magcal %s%s%s  bins %d/12  truth ok %lu rejected %lu  dip %.1f\n",
              imu_ok ? "ok" : "DOWN", (double)last_rate_hz[0], (double)last_rate_hz[1], (double)last_rate_hz[2],
              (unsigned long)restarts, state_name(tb_state(&tb, now)), (unsigned long)tb.pps_count, tb.jitter_us,
              tb.fit.valid ? (tb.fit.slope - 1.0) * 1e6 : 0.0, cfg.orient[0], cfg.orient[1], cfg.orient[2],
              cfg.orient[3], cfg.orient[4], cfg.orient[5], cfg.orient[6], cfg.orient[7], cfg.orient[8],
-             (double)(cfg.level_pitch / DEG), (double)(cfg.level_roll / DEG), (double)(roll / DEG),
+             (double)(cfg.level_pitch / DEG), (double)(cfg.level_roll / DEG), level_active ? "running" : level_msg,
+             (double)(roll / DEG),
              (double)(pitch / DEG), (double)(yaw / DEG), (double)(att.rot_rate / DEG), kinds[cfg.cal_kind % 3],
              swing_active ? "  swing running" : "", recalibrating ? "  recalibrating" : "", mc_bins_filled(&bins),
              (unsigned long)truth_ok, (unsigned long)truth_rejected, cfg.dip * 180 / M_PI);
@@ -433,6 +448,7 @@ bool imu_app_command(const char *line, char *out, size_t cap) {
         level_end = now + 10000000;
         level_sum[0] = level_sum[1] = level_sum[2] = 0;
         level_n = 0;
+        snprintf(level_msg, sizeof level_msg, "running");
         snprintf(out, cap, "level: keep still for 10 s; result in 'imu'\n");
         break;
     case CMD_MAGCAL_SWING:
