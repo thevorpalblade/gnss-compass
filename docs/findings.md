@@ -55,3 +55,11 @@
 2. Run `afm.py` live, alongside or instead of `rtkrcv`, and show it in `compass_view.py`.
 3. Look at the base antenna: placement, cable, ground plane. It is the biggest source of slips.
 4. Record more outdoor datasets with measured headings, including different directions and a slow rotation.
+
+## Raw-data rate is fixed at 1 Hz (tested 2026-12-10)
+
+- `$PAIR050,500` (2 Hz fix rate) is accepted, and GGA/RMC then come at 2 Hz, but **MSM7 and ephemeris stay at 1 Hz**: 15 MSM epochs in 15 s, every interval 1.0 s.
+- No rate control was found. `PAIR433` reads back the MSM mode only (1 = MSM7). `$PAIR432,1,<n>` is rejected (`PAIR001,432,4`). `PQTMCFGRTCM` (R and W) returns `ERROR,3`, and `PQTMCFGMSGRATE` for `RTCM3-1077` returns `ERROR,1`.
+- Quectel staff on their forum say the same: LC29H outputs RTCM raw data at 1 Hz only, and configurable RTCM rates belong to higher-tier modules (LG29xP, LGx80P) ([thread](https://forums.quectel.com/t/increase-local-corrections-to-10hz-in-moving-baseline-application/58032), [thread](https://forums.quectel.com/t/is-there-a-way-to-change-lc29h-bs-rtcm-oupput-rate/56981)).
+- Line load at 1 Hz is about 2.7 KB/s, 23 % of 115200 baud.
+- **Consequence:** the carrier-phase heading updates at 1 Hz. Faster output has to come from the gyro, propagating between GNSS epochs. The base receiver was set back to `$PAIR050,1000`; nothing was saved to flash.
