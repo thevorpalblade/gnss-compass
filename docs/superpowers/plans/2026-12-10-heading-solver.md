@@ -20,7 +20,7 @@
 - Default parameter values are those listed in `Config` (Task 1). Tuning (Task 12) changes defaults only with dataset evidence, recorded in `docs/findings.md`.
 - No false fixes takes priority over availability.
 - `compass/` reuses `tools/gnsslog.py` (RTCM framing, CRC, NMEA checksums); `compass/receiver.py` puts `tools/` on `sys.path` itself.
-- The satellite-geometry unit test checks against the receivers' own GSV azimuth/elevation (1° resolution, an independent reference), not RTKLIB positions.
+- The satellite-geometry unit test checks against RTKLIB's single-point az/el (`rnx2rtkp -y 2`), within 0.15°. The receivers' GSV values are rounded to 1° and are too coarse for this.
 - Run tests with: `python3 -m pytest -q -p no:asyncio`.
 - Commit after each task. Every commit message ends with:
   ```
@@ -736,7 +736,7 @@ Claude-Session: https://claude.ai/code/session_01AgQoQt7D6TJ7hkD2gEFngo"
 - Create: `compass/orbits.py`, `tests/test_orbits.py`
 
 **Interfaces:**
-- Consumes: `rtcm.Eph`, `ReceiverDecoder`, `afm.read_azel` (test only).
+- Consumes: `rtcm.Eph`, `ReceiverDecoder`, `afm.los` and RTKLIB `rnx2rtkp` (test only).
 - Produces:
   - `sat_ecef(eph: Eph, tow_s: float) -> np.ndarray`. `tow_s` is GPS time of week; BeiDou is converted internally.
   - `llh_to_ecef(lat_deg, lon_deg, h_m) -> np.ndarray` and `enu_matrix(lat_deg, lon_deg) -> np.ndarray` (rows E, N, U).
@@ -747,7 +747,7 @@ Claude-Session: https://claude.ai/code/session_01AgQoQt7D6TJ7hkD2gEFngo"
 
 `tests/test_orbits.py`:
 ```python
-import math, pathlib
+import math, pathlib, subprocess, sys
 
 import numpy as np
 import pytest
@@ -768,24 +768,37 @@ def test_llh_ecef_enu():
     assert R @ np.array([1.0, 0, 0]) == pytest.approx([0, 0, 1])   # +X is up at (0,0)
 
 
-def test_geometry_matches_receiver_gsv():
-    raw = (OUT2 / "base.rtcm3").read_bytes()
+needs_rtklib = pytest.mark.skipif(
+    not (ROOT / "third_party/RTKLIB/app/consapp/rnx2rtkp/gcc/rnx2rtkp").exists(),
+    reason="run scripts/build_rtklib.sh")
+
+
+@needs_rtklib
+def test_geometry_matches_rtklib(tmp_path):
+    """Our line of sight vs RTKLIB's single-point az/el (0.1 deg resolution)."""
+    subprocess.run([sys.executable, str(ROOT / "tools/prepare.py"), str(OUT2), str(tmp_path)],
+                   check=True, capture_output=True)
+    subprocess.run([str(ROOT / "third_party/RTKLIB/app/consapp/rnx2rtkp/gcc/rnx2rtkp"), "-p", "0",
+                    "-y", "2", "-sys", "G,E,C", "-o", str(tmp_path / "sp.pos"),
+                    str(tmp_path / "base.obs"), str(tmp_path / "base.nav")],
+                   check=True, capture_output=True)
+    ref = {}
+    for l in open(tmp_path / "sp.pos.stat"):
+        if l.startswith("$SAT"):
+            f = l.split(",")
+            ref[(round(float(f[2]) * 1000), f[3])] = (float(f[5]), float(f[6]))
     store = orbits.EphStore()
-    eps = ReceiverDecoder(eph_sink=store.add).feed(raw)
-    gsv = afm.read_azel(raw)
+    eps = ReceiverDecoder(eph_sink=store.add).feed((tmp_path / "base.rtcm3").read_bytes())
     n = 0
-    for ep in eps[-20:]:
-        t = (ep.tow_ms // 1000) % 86400
-        g = orbits.geometry(store, set(ep.sats), ep.tow_ms, ep.pos_llh)
-        for sat, (u, el) in g.items():
-            ref = gsv.get(t, {}).get(sat)
-            if not ref or ref[1] < 10:
+    for ep in eps:
+        for sat, (u, el) in orbits.geometry(store, set(ep.sats), ep.tow_ms, ep.pos_llh).items():
+            r = ref.get((ep.tow_ms, sat))
+            if not r or r[1] < 5:
                 continue
-            az = geo.azimuth_deg(u)
-            assert geo.angdiff(az, ref[0]) < 1.5, (sat, az, ref)
-            assert abs(el - ref[1]) < 1.5, (sat, el, ref)
+            sep = math.degrees(math.acos(min(1.0, float(u @ afm.los(*r)))))
+            assert sep < 0.15, (sat, ep.tow_ms, sep)
             n += 1
-    assert n > 100
+    assert n > 1000
 
 
 def test_store_prefers_nearest_toe_and_cache_roundtrip(tmp_path):
@@ -941,7 +954,7 @@ def geometry(store: EphStore, sats, tow_ms: int, llh) -> dict:
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `python3 -m pytest tests/test_orbits.py -q -p no:asyncio`
-Expected: 3 passed. If the GSV test fails for BeiDou only, check the −14 s BDT conversion and `OMGE["C"]`; if it fails for all systems, check `enu_matrix` and the sign of `W`.
+Expected: 3 passed. If the geometry test fails for BeiDou only, check the −14 s BDT conversion and `OMGE["C"]`; if it fails for all systems, check `enu_matrix` and the sign of `W`.
 
 - [ ] **Step 5: Commit**
 
