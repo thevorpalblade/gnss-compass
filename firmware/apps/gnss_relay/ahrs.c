@@ -19,7 +19,7 @@ static void rot(const float q[4], float R[9]) {
 }
 
 void ahrs_reset(ahrs_t *s) {
-    *s = (ahrs_t){.q = {1, 0, 0, 0}, .kp = 1.0f, .ki = 0.02f, .kmag = 0.3f};
+    *s = (ahrs_t){.q = {1, 0, 0, 0}, .kp = 1.0f, .ki = 0.02f, .kmag = 0.3f, .kimag = 0.005f};
 }
 
 void ahrs_init(ahrs_t *s, const float a[3]) {
@@ -51,7 +51,11 @@ void ahrs_update(ahrs_t *s, const float g[3], const float a[3], float dt, bool h
     for (int i = 0; i < 3; i++) c[i] = s->kp * e[i];
     if (has_mag) {
         float d = wrapf(mag_psi - atan2f(R[3], R[0]));
-        for (int i = 0; i < 3; i++) c[i] += s->kmag * d * R[6 + i];
+        for (int i = 0; i < 3; i++) {
+            float em = d * R[6 + i];          /* heading error about NED down, boat frame */
+            c[i] += s->kmag * em;
+            s->bias[i] += s->kimag * em * dt; /* learns the gyro offset gravity can't see */
+        }
     }
     float wx = g[0] + s->bias[0] + c[0], wy = g[1] + s->bias[1] + c[1], wz = g[2] + s->bias[2] + c[2];
     float w = s->q[0], x = s->q[1], y = s->q[2], z = s->q[3];

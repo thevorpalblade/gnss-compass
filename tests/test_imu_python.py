@@ -67,6 +67,22 @@ def test_mahony_heading_with_calibrated_compass():
     assert np.median(err) < 1.0 and max(err) < 3.0
 
 
+def test_mahony_compass_learns_vertical_gyro_offset():
+    """Board still and level, gyro z offset 0.8 deg/s: gravity can't see it, the compass must."""
+    s = sim.boat(300, seed=8, turn_dps=0, roll_deg=0, pitch_deg=0, wobble=0, A=A_TRUE, b=B_TRUE,
+                 gyro_bias=(0, 0, math.radians(0.8)))
+    cal = {"A": np.eye(3) * 0.5, "b": np.zeros(3), "dip": 0.0}   # uncalibrated: heading only needs to be steady
+    f, rates = ahrs.Mahony(), []
+    for k in range(len(s["t"])):
+        if f.q is None:
+            f.init(s["acc"][k])
+        r, p, _ = f.euler()
+        f.update(s["gyro"][k], s["acc"][k], 1 / 104, magcal.heading(cal, s["mag"][k], p, r))
+        rates.append(f.rot_rate)
+    assert abs(math.degrees(np.mean(rates[-1040:]))) < 0.05      # per-sample rate carries the gyro noise
+    assert abs(math.degrees(f.bias[2]) + 0.8) < 0.05
+
+
 def truth_samples(s, step=104, att_noise_deg=0.2, seed=2):
     rng = np.random.default_rng(seed)
     n = math.radians(att_noise_deg)

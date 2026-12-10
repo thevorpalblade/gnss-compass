@@ -42,8 +42,8 @@ def rot_zyx_rows(psi, pitch, roll):
 
 
 class Mahony:
-    def __init__(self, kp=1.0, ki=0.02, kmag=0.3):
-        self.kp, self.ki, self.kmag = kp, ki, kmag
+    def __init__(self, kp=1.0, ki=0.02, kmag=0.3, kimag=0.005):
+        self.kp, self.ki, self.kmag, self.kimag = kp, ki, kmag, kimag
         self.q = None
         self.bias = [0.0, 0.0, 0.0]
         self.rot_rate = 0.0
@@ -70,7 +70,9 @@ class Mahony:
         if mag_psi is not None:
             d = wrap(mag_psi - math.atan2(R[3], R[0]))
             for i in range(3):
-                c[i] += self.kmag * d * R[6 + i]
+                em = d * R[6 + i]          # heading error about NED down, in the boat frame
+                c[i] += self.kmag * em
+                self.bias[i] += self.kimag * em * dt   # learns the gyro offset gravity can't see
         wx, wy, wz = (gyro[i] + self.bias[i] + c[i] for i in range(3))
         w, x, y, z = q
         dq = (-x * wx - y * wy - z * wz, w * wx + y * wz - z * wy,

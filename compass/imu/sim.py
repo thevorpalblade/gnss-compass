@@ -7,10 +7,10 @@ from .ahrs import G0, rot_zyx_rows
 
 
 def boat(seconds, rate=104.0, seed=0, turn_dps=1.5, roll_deg=5.0, pitch_deg=2.0,
-         A=None, b=None, dip_deg=72.0, noise=True):
+         A=None, b=None, dip_deg=72.0, noise=True, gyro_bias=(0.0, 0.0, 0.0), wobble=0.3):
     rng = np.random.default_rng(seed)
     t = np.arange(0, seconds, 1 / rate)
-    psi = math.radians(turn_dps) * t + 0.3 * np.sin(2 * math.pi * t / 40)
+    psi = math.radians(turn_dps) * t + wobble * np.sin(2 * math.pi * t / 40)
     roll = math.radians(roll_deg) * np.sin(2 * math.pi * t / 6.0)
     pitch = math.radians(pitch_deg) * np.sin(2 * math.pi * t / 4.5 + 1.0)
     dpsi, dth, dphi = (np.gradient(v, t) for v in (psi, pitch, roll))
@@ -27,6 +27,7 @@ def boat(seconds, rate=104.0, seed=0, turn_dps=1.5, roll_deg=5.0, pitch_deg=2.0,
         u, w = rot_zyx_rows(psi[k], pitch[k], roll[k])
         g = math.cos(dip) * np.array(u) + math.sin(dip) * np.array(w)
         mag[k] = A @ g + b
+    gyro = gyro + np.asarray(gyro_bias)
     if noise:
         gyro = gyro + rng.normal(0, 0.002, gyro.shape)
         acc = acc + rng.normal(0, 0.05, acc.shape)

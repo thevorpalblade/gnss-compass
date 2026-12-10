@@ -51,6 +51,7 @@ static uint64_t count_t0;
 static uint32_t pressure_raw;
 static int16_t temp_raw;
 static int inertial_n;
+static float rot_sum;   /* rate of turn summed over the samples since the last delta */
 static struct {
     int64_t t;
     float pitch, roll, rot;
@@ -158,11 +159,14 @@ static void on_inertial(const imu_sample_t *s, uint64_t now_us) {
     if (!att.initialised) ahrs_init(&att, a);
     float roll, pitch, yaw;
     ahrs_euler(&att, &roll, &pitch, &yaw);
-    bool use_mag = have_mag && cal.kind != MC_NONE;
+    /* Uncalibrated, the raw compass still gives a steady heading, which is all the filter needs to learn the
+       vertical gyro offset; the output is then headingCompass. */
+    static const mc_cal_t raw_cal = {.A = {1, 0, 0, 0, 1, 0, 0, 0, 1}, .kind = MC_NONE};
+    bool use_mag = have_mag;
     float psi = 0;
     if (use_mag) {
         double m[3] = {mag_boat[0], mag_boat[1], mag_boat[2]};
-        psi = (float)mc_heading(&cal, m, pitch, roll);
+        psi = (float)mc_heading(cal.kind != MC_NONE ? &cal : &raw_cal, m, pitch, roll);
         use_mag = isfinite(psi);
     }
     ahrs_update(&att, g, a, dt, use_mag, psi);
@@ -190,16 +194,18 @@ static void on_inertial(const imu_sample_t *s, uint64_t now_us) {
         }
     }
 
+    rot_sum += att.rot_rate;
     if (++inertial_n % 10 == 0) {
         ahrs_euler(&att, &roll, &pitch, &yaw);
         char line[320];
-        push(&sk_ring, line, sk_attitude(line, sizeof line, roll, pitch, att.rot_rate));
+        float rot = rot_sum / 10;
+        rot_sum = 0;
+        push(&sk_ring, line, sk_attitude(line, sizeof line, roll, pitch, rot));
         if (have_mag) {
             bool magnetic = cal.kind == MC_TRUTH;
-            float h = cal.kind != MC_NONE ? yaw : atan2f(-mag_boat[1], mag_boat[0]);
-            push(&sk_ring, line, sk_heading(line, sizeof line, magnetic, h));
+            push(&sk_ring, line, sk_heading(line, sizeof line, magnetic, yaw));
         }
-        hist_push(t, pitch, roll, att.rot_rate);
+        hist_push(t, pitch, roll, rot);
     }
 }
 
