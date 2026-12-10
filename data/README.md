@@ -17,7 +17,7 @@ matching path under `build/` and are never stored here.
 | `indoor-hard/` | Indoors at windows: weak signals, cold starts, false fixes. A correct solver must **decline** to give a heading here |
 | `single/` | Single-receiver protocol samples, used as decoder test vectors |
 
-## Current sets (all 2026-12-09, 0.893 m rod, LC29H(AA) firmware LC29HAANR11A05S)
+## Current sets (2026-12-09/10, 0.893 m rod, LC29H(AA) firmware LC29HAANR11A05S)
 
 | Dataset | Length | Notes |
 |---|---|---|
@@ -27,6 +27,8 @@ matching path under `build/` and are never stored here.
 | `outdoor/…_static-north_30s` | 30 s | Quick test sample |
 | `indoor-hard/…_window_rover-cold-start_10min` | 10 min | Rover cold start with a bogus time-of-week; about 4 common satellites |
 | `indoor-hard/…_windows_7min-truncated` | 7.5 min | 10–13 dB SNR mismatch between the antennas; RTKLIB produces false fixes at 4.18 m |
+| `indoor-hard/…_big-window_3min` (2026-12-10) | 3 min | Big window: 25 common satellites but only about 2 clean ones per epoch, 41–47% slips. `afm.py` declines |
+| `indoor-hard/…_big-window-moved_3min` (2026-12-10) | 3 min | Moved slightly; worse: 58–65% slips, under 1 clean satellite per epoch |
 | `single/…_first-msm7_1min` | 1 min | The first MSM7 capture, from one receiver |
 
 ## Adding a dataset
