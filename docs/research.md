@@ -91,12 +91,28 @@ figures as indicative.
 ### Yang et al. 2024, IEEE TIM 73:1003414 ([abstract](https://ieeexplore.ieee.org/document/10462220/); full text paywalled)
 - Length as a Kalman pseudo-observation. The gain is largest with a single system and a high elevation mask: GPS-only fix rate rises from 59 % to 84 % static and from 42 % to 74 % dynamic. With GPS+BDS the gain is small, but the ratio values rise a lot.
 
+### Li, Cui, Zhao, Lu 2018, *Sensors* 18:2114 ([open access](https://www.mdpi.com/1424-8220/18/7/2114)): the journal version of the ION 2017 paper
+- **This is our method, published.** It is code-free and float-free: a sphere of known radius, a 2-D (pitch, heading) grid, and for each candidate the residual `v = rem(u_dd·b/λ − frac(φ_dd))` per double difference. Each residual is weighted by `||e^j − e^i||` (eqs. 15–19), and the score is the mean-square residual (MSR). Ambiguities then come straight from `round(u_dd·b/λ − frac(φ_dd))` (eq. 20), and the precise baseline is recomputed from them.
+- **Grid steps:** `Δθ < 0.25λ/l` and `Δφ < 0.25λ/(l cos θ)` (eqs. 24, 27). For l = 0.893 m on L1 that means **steps under 3.0°**.
+- **Acceptance test:** the ratio of the 2nd-best *valley* to the best valley, `MSR2/MSR1 ≥ 1.3`, counting valleys rather than neighbouring grid points. Add `| ||b|| − l | < thres_l` and a pitch check. They report about 90 % correct decisions.
+- Results: low-cost receivers, 0.267 m baseline, **0.42° heading and 0.68° pitch** single-epoch. Fewer than 5–6 satellites, or all of them in one part of the sky, gives multiple valid intersections (their Fig. 4). The success rate falls quickly once phase noise exceeds about 0.05 cycles at 0.8 m (Fig. 5).
+
+### Zhao et al. 2022, *Micromachines* 13:64 ([open access](https://www.mdpi.com/2072-666X/13/1/64)): baseline-constrained AFM (BCAFM)
+- Uses AFM on a sphere or ring of known radius to replace RTK float or wrong fixes. Search time is under 0.5 s per epoch.
+- Changes the ambiguity-function formula to suppress false peaks. Reports 0.54° heading at 0.3–0.42 m baselines, and 3.8 mm RMS length residual.
+
+### Gong et al. 2015, *Sensors* 15:30093 (baseline *vector* constraint, file `papers/gong2015.pdf`)
+- C-LAMBDA extended with prior heading and pitch from other sensors, using a growing ellipsoidal search. This only helps when an external attitude prior exists; for us that would be the previous epoch.
+
+### Ding et al. 2021, *Remote Sensing* 13:3642 (single-antenna TDCP)
+- Heading from a *moving* single antenna using time-differenced carrier phase. This doesn't apply to a static compass. Useful only for its Doppler-aided slip detection.
+
 ### Not obtained
-- *Measurement* 2024 (S0263224124013770): paywalled, skipped.
+- *Measurement* 2024 (S0263224124013770), Yang et al. IEEE TIM 2024 and the ION 2017 full text are paywalled and not on academia.edu. Li 2018 above covers the ION work. Not obtained.
 
 ## Design conclusions for this project
 
-1. **Keep a code-free, sphere-search initialiser (AFM).** The literature confirms that float-seeded methods (LAMBDA, C-LAMBDA, RTKLIB) fail when code is as poor as ours, and the ION 2017 paper takes the same code-free route.
+1. **Keep a code-free, sphere-search initialiser (AFM).** Adopt Li 2018's details: grid step under 3° (`0.25λ/l`), weights `||e^j−e^i||`, and a valley-to-valley ratio of at least 1.3 instead of our ad-hoc 0.05 lead. The literature confirms that float-seeded methods (LAMBDA, C-LAMBDA, RTKLIB) fail when code is as poor as ours, and the ION 2017 paper takes the same code-free route.
 2. **Then fix integers directly from the AFM baseline.** With `b` known to about 1–2 cm, `N = round(φ_dd − u·b/λ)` is unambiguous. This works best on the L1–L5 wide-lane (λ ≈ 0.75 m) first, then on L1 (0.19 m).
 3. **Track with a phase-only Kalman filter** using the fixed integers and the length as a pseudo-observation (Yang 2024). Seed each epoch from the previous attitude (Xu 2024, C-Dynamics).
 4. **Detect slips per satellite** (LLI, geometry-free L1−L5, TDCP), and re-fix only the satellite that slipped by rounding against the current baseline.
