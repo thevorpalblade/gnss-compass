@@ -1,0 +1,55 @@
+# GPS compass
+
+A dual-antenna GNSS compass built from two Quectel **LC29H(AA)** receivers. The receivers
+stream raw carrier-phase measurements (RTCM3 MSM7). Heading and pitch come from the vector
+between the two antennas, which sit 0.893 m apart on a rigid rod.
+
+**Status (2026-12-09):** the outdoor heading is solved offline with `tools/afm.py`:
+**352.7° ± 2.0°**, confirmed (the rod pointed roughly north). RTKLIB's moving-baseline mode
+was about 40° off on the same data, so `afm.py` is the method to build on. For why, see
+[docs/findings.md](docs/findings.md).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `data/` | Recorded datasets: `base.rtcm3` + `rover.rtcm3` + `meta.json` each. See [data/README.md](data/README.md) |
+| `tools/` | Capture, preparation, heading solvers and the live display |
+| `config/` | RTKLIB configs (post-processing, live template) |
+| `tests/` | Regression tests run on the datasets |
+| `docs/` | Findings and hardware notes |
+| `scripts/build_rtklib.sh` | Builds the pinned rtklibexplorer RTKLIB into `third_party/` (gitignored) |
+| `build/` | Derived output (RINEX, solutions). Gitignored, so delete it freely |
+
+## Setup
+
+```sh
+scripts/build_rtklib.sh                 # convbin, rnx2rtkp, str2str, rtkrcv
+pip install pyserial numpy pytest       # or your distro's packages
+python3 -m pytest -q                    # about 30 s
+```
+
+## Common tasks
+
+```sh
+# Heading from a recorded dataset (the method that works)
+tools/afm.py data/outdoor/2026-12-09_static-north_12min
+
+# RTKLIB moving-baseline on the same data, for comparison
+tools/rtklib_movingbase.sh data/outdoor/2026-12-09_static-north_12min
+
+# Check one receiver: firmware, MSM7 enable, RTCM summary
+tools/msm_probe.py /dev/ttyACM2 20
+
+# Record a new dataset (ports change after replugging; check `ls /dev/ttyACM*`)
+tools/capture.py build/new-run 600 --base /dev/ttyACM2 --rover /dev/ttyACM3 --note "outdoor, rod pointing ..."
+
+# Live RTKLIB plus the terminal display (in a second terminal)
+tools/run_live.sh ttyACM2 ttyACM3
+tools/compass_view.py build/live/<timestamp>
+
+# Carrier-phase quality check: slips and double-difference drift
+tools/dd_check.py build/<dataset>/base.obs build/<dataset>/rover.obs G
+```
+
+Heading convention: the direction **from the base antenna to the rover antenna**, in degrees true. Pitch is positive when the rover end is higher.

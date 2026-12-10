@@ -1,0 +1,23 @@
+# Stream section for live rtkrcv; tools/run_live.sh appends this to config/movingbase.conf
+# after substituting @RUN_DIR@, @ROVER_PORT@, @BASE_PORT@ (device names without /dev/).
+inpstr1-type       =serial
+inpstr1-path       =@ROVER_PORT@:115200:8:n:1:off
+inpstr1-format     =rtcm3
+inpstr2-type       =serial
+inpstr2-path       =@BASE_PORT@:115200:8:n:1:off
+inpstr2-format     =rtcm3
+inpstr2-nmeareq    =off
+inpstr3-type       =off
+outstr1-type       =file
+outstr1-path       =@RUN_DIR@/live.pos
+outstr1-format     =enu
+outstr2-type       =off
+logstr1-type       =file
+logstr1-path       =@RUN_DIR@/rover.rtcm3
+logstr2-type       =file
+logstr2-path       =@RUN_DIR@/base.rtcm3
+logstr3-type       =off
+misc-svrcycle      =10
+misc-timeout       =10000
+misc-buffsize      =32768
+misc-navmsgsel     =all
