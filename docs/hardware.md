@@ -51,6 +51,28 @@ Source in `firmware/` (spec: `docs/superpowers/specs/2026-12-10-pico-relay-desig
 - LED: slow blink = no WiFi; double blink = WiFi up, no clients; mostly on = streaming.
 - Back to the plain USB bridge: flash `uart-bridge-pico_w.uf2` (above).
 
+### AltIMU-10 v6 and PPS (spec: `docs/superpowers/specs/2026-12-10-relay-imu-design.md`)
+
+| AltIMU / receiver | Pico pin | Function |
+|---|---|---|
+| SCL | 20 | GP15, I²C1 SCL (400 kHz) |
+| SDA | 19 | GP14, I²C1 SDA |
+| GND | 18 | GND |
+| VIN | 36 | 3V3 OUT |
+| VDD | – | not connected |
+| base receiver `P` | 24 | GP18, PPS (confirmed: locks with ~1 µs jitter) |
+
+- Put the sensor on a 10–20 cm lead, fixed down, away from the Pico's WiFi end and from iron or electrics.
+- Ports: TCP 2103 raw IMU frames (decoder: `compass/imu/frames.py`), TCP 2104 SignalK deltas (one JSON per line,
+  `$source` `gnss-relay.imu`). In SignalK add a data connection of type "Signal K", TCP, relay IP, port 2104.
+- Status commands on 2100: `imu`; `orient <axis>=<dir> <axis>=<dir>` (dir fwd/aft/stbd/port/up/down, e.g.
+  `x=fwd z=down` for chips facing down with the X arrow forward); `level` (keep still 10 s; refuses more than
+  20°, which means `orient` is wrong); `magcal swing` (turn slowly through 1¼ turns); `magcal reset`;
+  `truth TOW_MS HDG SIGMA VAR` (sent by the Pi; `tools/send_truth.py` stands in for it).
+- Orientation, level trim and compass calibration are saved in the last flash sector. A save pauses the CPU
+  for up to ~0.4 s, so a few receiver bytes can be lost at that moment.
+- Measured chip rates (own oscillators): gyro/accel 105.7 Hz, magnetometer 39.3 Hz, barometer 9.3 Hz.
+
 ## Host
 
 - Arch Linux: install `kernel-modules-hook`. Otherwise a kernel upgrade without a reboot leaves `cdc_acm`

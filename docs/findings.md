@@ -119,3 +119,20 @@ Relay firmware (`firmware/`, 358 KB image) on the home network, both receivers o
 - No dropped clients or lost bytes during the run.
 - Still to do: the manual checklist (WiFi off and on, switching networks, pulling a receiver's power) and an
   overnight soak over WiFi.
+
+## AltIMU in the relay: first bring-up (2026-12-10)
+
+- Sensor found at the primary addresses; register values agree with Pololu's LSM6/LIS3MDL/LPS libraries.
+- PPS: the receiver's `P` pin is PPS. Time state locks to GPS within a few seconds of a fix, jitter ~1 µs.
+- Rates come from the chips' own oscillators, not exactly nominal: gyro/accel 105.7 Hz (+1.7 %), magnetometer
+  39.3 Hz (−1.9 %), barometer 9.3 Hz (−7 %). No samples are skipped; the hardware test checks gaps.
+- lwIP needed 8 listening sockets (was 4), or the fifth port (2104) never opened.
+- Gyro zero-rate offsets on this board: about (−0.83, −0.56, +0.62) °/s. Gravity corrects x/y but can't see the
+  vertical axis, so the first firmware showed −0.8 °/s rate of turn at rest and a drifting heading. The compass
+  error now also trains the offset (after 10 s of agreeing within 10°, so start-up slewing doesn't wind it
+  up). At rest it settles to ~0.05 °/s within two minutes.
+- `level` with the board chips-down (`orient x=fwd z=down`): roll and pitch hold within 0.03°.
+- Desk swing completes and saves, but the result is not a valid compass calibration: a 2.4:1 ellipse means the
+  field varied across the desk (laptop, desk iron). A swing needs a magnetically clean spot; on the boat the
+  truth calibration replaces it.
+- SignalK delivery to a real server is not tested yet (needs a SignalK server; skipped test).

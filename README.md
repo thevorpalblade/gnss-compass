@@ -51,6 +51,12 @@ tools/solve.py --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102
 tools/capture.py build/new-run 600 --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102 --note "..."
 GNSS_RELAY_HOST=RELAY_IP python3 -m pytest tests/test_relay_hw.py -v -p no:asyncio   # relay hardware tests
 
+# Relay IMU: record its raw stream too, feed it GNSS truth, hardware tests
+tools/capture.py build/new-run 600 --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102 --imu tcp://RELAY_IP:2103
+tools/send_truth.py --relay RELAY_IP --variation DEG     # stand-in for the Pi service; DEG = magnetic variation
+GNSS_RELAY_HOST=RELAY_IP python3 -m pytest tests/test_relay_imu_hw.py -v -p no:asyncio
+python3 tools/make_imu_vectors.py   # after changing compass/imu: regenerate the C test vectors
+
 # Check one receiver: firmware, MSM7 enable, RTCM summary
 tools/msm_probe.py /dev/ttyACM2 20
 

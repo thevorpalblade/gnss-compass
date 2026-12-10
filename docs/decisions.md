@@ -92,6 +92,6 @@ WiFi-update layout can be added later.
 | 1 | Data-rate check | **Done**: 1 Hz fixed |
 | 2 | Heading solver (Python): decode → DD → sphere search init (Li 2018) → integer fix → phase-only tracking filter with length row (Yang 2024) → per-epoch validation | **Done** (`compass/`); retune when the dual-band antennas arrive |
 | 3 | Pico WiFi relay firmware (C): shared core + `gnss_relay` | **Done**: `firmware/` ([spec](superpowers/specs/2026-12-10-pico-relay-design.md)); manual checklist pending |
-| 3b | AltIMU-10 v6 in the relay: raw stream, attitude, self-calibrating compass, SignalK | **Next**: [spec](superpowers/specs/2026-12-10-relay-imu-design.md) |
+| 3b | AltIMU-10 v6 in the relay: raw stream, attitude, self-calibrating compass, SignalK | **Done**: `firmware/` ([spec](superpowers/specs/2026-12-10-relay-imu-design.md)); compass calibration against truth needs a boat outing |
 | 4 | Pi service: TCP input, solver, SignalK deltas, rolling raw log, systemd | After 2 and 3 |
 | 5 | Gyro fusion (raw IMU stream from the relay) | After 3b and 4 |
