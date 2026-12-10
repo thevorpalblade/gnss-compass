@@ -39,15 +39,14 @@ receivers' PPS gives every motion sample GPS time.
 
 | Pico pin | GPIO | Connects to | Notes |
 |---|---|---|---|
-| 16 | GP12 | AltIMU VDD | Input, high impedance: VDD is the board's 3.3 V rail, never driven |
-| 17 | GP13 | AltIMU VIN | Output high, 12 mA drive: powers the sensor (a few mA); lets the firmware power-cycle a stuck sensor |
+| 36 | 3V3 OUT | AltIMU VIN | Powers the sensor (a few mA). AltIMU VDD is left unconnected: it is the board's own 3.3 V rail and must never be fed while VIN is powered |
 | 18 | GND | AltIMU GND | |
 | 19 | GP14 | AltIMU SDA | I²C1, 400 kHz, the board's own pull-ups |
 | 20 | GP15 | AltIMU SCL | I²C1 |
 | 24 | GP18 | Base receiver `P` (PPS) | Rising edge = top of the GPS second; the receivers already share the Pico's ground |
 
-VIN at ~3.3 V is just below the AltIMU regulator's dropout, so VDD sits near 3.1–3.2 V; the chips run from
-1.7 V. AltIMU header order is SCL, SDA, GND, VIN, VDD (confirmed on the user's board). The `P` pin being PPS
+VIN at 3.3 V is just below the AltIMU regulator's dropout, so its internal rail sits near 3.1–3.2 V; the chips
+run from 1.7 V. The lead has four wires (pins 18, 19, 20 and 36), so not one block of consecutive pins. AltIMU header order is SCL, SDA, GND, VIN, VDD (confirmed on the user's board). The `P` pin being PPS
 is assumed from the LC29H breakout's header and is verified in step 3 of the build.
 
 ## Firmware structure
@@ -57,7 +56,7 @@ New files (the relay program grows; the shared core gains a settings store):
 | File | Responsibility |
 |---|---|
 | `core/settings.c/h` | One versioned, CRC-checked settings record in the last 4 KB flash sector (outside the lower half reserved for a future A/B update layout). Orientation, level trim, compass calibration, calibration metadata |
-| `core/i2c_bus.c/h` | I²C1 setup, register read/write with timeouts, bus recovery (9 clock pulses) and sensor power-cycle via GP13 |
+| `core/i2c_bus.c/h` | I²C1 setup, register read/write with timeouts, bus recovery (9 clock pulses on SCL, then a STOP) |
 | `apps/gnss_relay/imu.c/h` | LSM6DSO: gyro ±500 dps, accel ±4 g, both 104 Hz into the FIFO **with the chip's timestamp** (25 µs ticks), drained each loop; LIS3MDL: ±4 gauss, 40 Hz, ultra-high-performance; LPS22DF: 10 Hz. WHO_AM_I checks at start-up |
 | `apps/gnss_relay/timebase.c/h` | PPS edge captured in a GPIO interrupt (Pico µs). With the GPS second from the base receiver's MSM7 epoch time, fits Pico-µs → GPS time (offset + drift) and LSM6DSO ticks → Pico µs. States: `NONE`, `PICO` (no PPS: Pico clock only), `GPS` (locked) |
 | `apps/gnss_relay/rawimu.c/h` | Encodes raw frames for port 2103 and USB |
@@ -97,9 +96,10 @@ scale factors are applied by the reader.
 
 ## Behaviour
 
-**Start-up:** power the sensor (GP13 high), wait 20 ms, check the three WHO_AM_I values, configure, load
+**Start-up:** wait 20 ms after boot, check the three WHO_AM_I values, soft-reset and configure the chips, load
 settings. A missing or failing sensor never stops the GNSS relay: retry with backoff (1 s up to 60 s), each
-retry with bus recovery and a power cycle; `imu` status shows the state.
+retry with bus recovery and a soft reset of each chip; `imu` status shows the state. The sensor is powered
+from 3V3 OUT, so the firmware cannot power-cycle it; a sensor that stays stuck needs a power cycle of the box.
 
 **Timing:** each PPS edge pairs with the next MSM7 epoch time (the edge marks that epoch's second). Offset and
 drift from a running fit over the last 16 pulses; a pulse more than 200 µs off the prediction is ignored.
