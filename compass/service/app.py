@@ -80,9 +80,7 @@ class Service:
         host = self.cfg.relay_host
         while True:
             try:
-                (br, bw), (rr, rw) = await asyncio.wait_for(asyncio.gather(
-                    asyncio.open_connection(host, self.cfg.relay_base_port),
-                    asyncio.open_connection(host, self.cfg.relay_rover_port)), 10)
+                (br, bw), (rr, rw) = await self._connect()
             except (OSError, TimeoutError) as e:
                 log.warning("relay %s unreachable (%s); retry in %.0f s", host, e, backoff)
                 await asyncio.sleep(backoff)
@@ -107,6 +105,22 @@ class Service:
                 backoff = 1.0
             await asyncio.sleep(backoff)
             backoff = min(30.0, backoff * 2)
+
+    async def _connect(self):
+        """Both receiver ports, or neither: if one fails, close the other, or each retry would hold one of the
+        relay's 3 client slots on that port."""
+        host = self.cfg.relay_host
+        results = await asyncio.gather(
+            *(asyncio.wait_for(asyncio.open_connection(host, port), 10)
+              for port in (self.cfg.relay_base_port, self.cfg.relay_rover_port)),
+            return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors:
+            for r in results:
+                if not isinstance(r, BaseException):
+                    r[1].close()
+            raise errors[0]
+        return results
 
     async def _pump(self, readers: dict):
         tasks = {asyncio.ensure_future(r.read(65536)): role for role, r in readers.items()}

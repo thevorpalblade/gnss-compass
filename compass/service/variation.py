@@ -5,6 +5,7 @@ import math
 from pygeomag import GeoMag, calculate_decimal_year
 
 RECOMPUTE_S = 600
+MODEL_YEARS = (2025.0, 2029.999)     # WMM2025's span
 MOVE_M = 5000.0
 _GM = None
 
@@ -14,6 +15,7 @@ def declination(lat: float, lon: float, h_m: float, year: float) -> float:
     if _GM is None:
         _GM = GeoMag(coefficients_file="wmm/WMM_2025.COF")
     lon = (lon + 180.0) % 360.0 - 180.0
+    year = min(max(year, MODEL_YEARS[0]), MODEL_YEARS[1])   # a Pi without a clock battery may think it's 1970
     r = _GM.calculate(glat=lat, glon=lon, alt=max(-1.0, h_m / 1000.0), time=year, allow_date_outside_lifespan=True)
     return float(r.d)
 

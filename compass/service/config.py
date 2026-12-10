@@ -54,6 +54,13 @@ def parse(d: dict) -> ServiceConfig:
     bad = sorted(set(solver) - {f.name for f in dataclasses.fields(Config)})
     if bad:
         raise ConfigError(f"unknown [solver] keys: {', '.join(bad)}")
+    defaults = Config()
+    for k, v in solver.items():
+        want = type(getattr(defaults, k))
+        ok = (want is type(None) or isinstance(v, want) and not (isinstance(v, bool) and want is not bool)
+              or want is float and isinstance(v, int) and not isinstance(v, bool))
+        if not ok:
+            raise ConfigError(f"[solver] {k} must be {want.__name__}, not {type(v).__name__}")
     if {"rover_side", "heading_offset_deg"} & set(solver):
         raise ConfigError("set rover_side and heading_offset_deg at the top level, not under [solver]")
     cfg = ServiceConfig(**d)

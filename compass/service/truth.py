@@ -32,7 +32,7 @@ class TruthLink:
                     elif text.startswith("truth "):
                         self.rejected += 1
                         self.last_reject = text
-            except (OSError, TimeoutError):
+            except (OSError, TimeoutError, ValueError):     # ValueError: an over-long line
                 pass
             finally:
                 w, self.writer = self.writer, None

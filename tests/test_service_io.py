@@ -92,3 +92,39 @@ def test_recorder_times_out_and_records_imu(tmp_path):
         assert json.loads((d / "meta.json").read_text())["imu"] == "recorded"
         srv.close()
     asyncio.run(main())
+
+
+def test_relay_half_connect_does_not_leak(tmp_path):
+    """Base port up, rover port refusing: every attempt's base connection must be closed again."""
+    import socket
+
+    from compass.service import config as scfg
+    from compass.service.app import Service
+
+    async def main():
+        open_now = []
+
+        async def base(reader, writer):
+            open_now.append(1)
+            await reader.read()          # until the service closes it
+            open_now.pop()
+            writer.close()
+
+        srv = await asyncio.start_server(base, "127.0.0.1", 0)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            dead = s.getsockname()[1]
+        cfg = scfg.parse({"relay_host": "127.0.0.1", "rover_side": "port",
+                          "relay_base_port": srv.sockets[0].getsockname()[1], "relay_rover_port": dead,
+                          "relay_status_port": dead, "relay_imu_port": dead, "bind": "127.0.0.1",
+                          "signalk_port": 0, "nmea_port": 0, "status_port": 0, "state_dir": str(tmp_path)})
+        svc = Service(cfg)
+        task = asyncio.create_task(svc.run())
+        await asyncio.sleep(3.5)         # attempts at 0, 1 and 3 s
+        leaked = len(open_now)
+        svc.stop()
+        await task
+        srv.close()
+        return leaked
+
+    assert asyncio.run(main()) == 0

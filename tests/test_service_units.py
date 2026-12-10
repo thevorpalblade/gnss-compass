@@ -126,3 +126,16 @@ def test_rmc_gets_the_variation_filled_in():
     assert nmea.with_variation(RMC, 7.94).split(b",")[10:12] == [b"7.9", b"E"]
     assert nmea.with_variation(RMC, None) == RMC
     assert nmea.with_variation(GGA, 7.9) == GGA
+
+
+def test_declination_year_is_clamped_to_the_model():
+    v = variation.Variation()
+    v.update((59.33, 18.07, 30.0), datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc))
+    assert abs(v.deg - variation.declination(59.33, 18.07, 30.0, 2025.0)) < 1e-9
+
+
+def test_config_solver_value_types(tmp_path):
+    with pytest.raises(scfg.ConfigError, match="baseline_m"):
+        scfg.load(write(tmp_path, 'relay_host = "h"\nrover_side = "port"\n[solver]\nbaseline_m = "0.9"\n'))
+    c = scfg.load(write(tmp_path, 'relay_host = "h"\nrover_side = "port"\n[solver]\nbaseline_m = 1\n'))
+    assert c.solver_config().baseline_m == 1
