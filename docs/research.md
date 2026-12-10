@@ -59,3 +59,47 @@ figures as indicative.
 2. **Track**: hold those integers fixed in a Kalman filter, with per-satellite cycle-slip detection and re-initialisation
    of only the satellites that slipped. Target: a heading every epoch at 0.2–0.5°, also while moving.
 3. Keep AFM as an **integrity check**. It correctly declined on every indoor hard case.
+
+## Reading notes (full texts read 2026-12-10)
+
+### Teunissen, "GNSS Ambiguity Resolution for Attitude Determination: Theory and Method" ([PDF](https://gnss.curtin.edu.au/wp-content/uploads/sites/21/2016/04/Teunissen2008GNSSa.pdf))
+- Weighted-constraint compass model: minimise `||y - Aa - Bb||²_Qyy + σl⁻² (l - ||b||)²`. As σl → ∞ it becomes plain LAMBDA; as σl → 0 it becomes the hard length constraint.
+- The integer objective is `F(a) = ||â - a||²_Qââ + G(a)`, where `G(a)` is the distance from the conditional baseline `b̂(a)` to the sphere of radius `l`.
+- Cheap bounds replace `Q_b̂(a)` with `I/λ`, giving `min_b H = λ/(1+σl²λ) · (l - ||b̂(a)||)²`. `F1` uses λmin and `F2` uses λmax. Search-and-shrink on `F2`, then enumerate `F1 ≤ F1(ǎ2)`. In practice the final set often holds a single candidate.
+- Three classes:
+  - I: multi-frequency, where plain LAMBDA is enough.
+  - II: long baselines, where LAMBDA on a quadratic approximation works.
+  - III: short baselines with single-frequency, single-epoch data, which need the full C-LAMBDA.
+- **Table 2:** single-frequency, single-epoch, 6 satellites, 1 m baseline, σp 30 cm gives only **8.5 %** success. All of these methods are seeded by the float solution, so they depend on code quality. Our double-difference code noise is 2–4 m, far worse than 30 cm.
+
+### Li, Cui, Zhao, Lu, ION GNSS+ 2017, "Single-Epoch AR for Urban Ultra-Short Baseline Attitude…" ([abstract](https://www.ion.org/publications/abstract.cfm?articleID=15325); full text paywalled, $35, not bought)
+- Explicitly **drops pseudorange and the float solution**. The known length shrinks the search to a sphere; a 2-D angle traversal yields candidate points; the objective uses only carrier phase and geometry, plus an acceptance test.
+- This is the same idea as `tools/afm.py`, and it is the published answer to exactly our problem: low-cost receivers with poor code and multipath.
+
+### Wang et al. 2021, *Remote Sensing* 13:2746 ([open access](https://www.mdpi.com/2072-4292/13/14/2746))
+- u-blox M8T, patch antennas, 0.3–2 m baselines, single frequency and single epoch. Plain LAMBDA is "not recommended". C-LAMBDA still produces many **wrong fixes**, especially with one system and under trees.
+- **The ratio test is invalid for C-LAMBDA**, so validate by geometry: **baseline length within 3 cm**, plus pitch and roll limits.
+- Best result: 0.07° heading at 2 m.
+
+### Xu et al. 2024, *Remote Sensing* 16:4026 ([open access](https://doi.org/10.3390/rs16214026))
+- Hardware: a roughly USD 70 dual-frequency receiver, about 1.1 m baseline, length σ 2 cm.
+- Masks: elevation ≥ 15° and SNR ≥ 30 dB-Hz.
+- Slip detection uses LLI, the geometry-free combination and TDCP. A fix counts as correct if the length is within 3 cm.
+- **Open sky:** 100 % fixed, heading **0.1°**, pitch 0.4°. Urban: 0.36° heading. Under heavy obstruction, plain LAMBDA and single-epoch C-LAMBDA nearly never fix.
+- **Key idea, "C-Dynamics":** seed each epoch's initial baseline from the *previous* epoch's heading and pitch plus the known length (`b0 = R·l·[cos θ sin ψ, cos θ cos ψ, sin θ]`) instead of the single-point position. This raised the fix rate from 52.6 % to 84.4 %. Good initial coordinates matter more than the search method.
+
+### Yang et al. 2024, IEEE TIM 73:1003414 ([abstract](https://ieeexplore.ieee.org/document/10462220/); full text paywalled)
+- Length as a Kalman pseudo-observation. The gain is largest with a single system and a high elevation mask: GPS-only fix rate rises from 59 % to 84 % static and from 42 % to 74 % dynamic. With GPS+BDS the gain is small, but the ratio values rise a lot.
+
+### Not obtained
+- *Measurement* 2024 (S0263224124013770): paywalled, skipped.
+
+## Design conclusions for this project
+
+1. **Keep a code-free, sphere-search initialiser (AFM).** The literature confirms that float-seeded methods (LAMBDA, C-LAMBDA, RTKLIB) fail when code is as poor as ours, and the ION 2017 paper takes the same code-free route.
+2. **Then fix integers directly from the AFM baseline.** With `b` known to about 1–2 cm, `N = round(φ_dd − u·b/λ)` is unambiguous. This works best on the L1–L5 wide-lane (λ ≈ 0.75 m) first, then on L1 (0.19 m).
+3. **Track with a phase-only Kalman filter** using the fixed integers and the length as a pseudo-observation (Yang 2024). Seed each epoch from the previous attitude (Xu 2024, C-Dynamics).
+4. **Detect slips per satellite** (LLI, geometry-free L1−L5, TDCP), and re-fix only the satellite that slipped by rounding against the current baseline.
+5. **Validate by geometry, not by ratio:** length within 3 cm (Wang 2021, Xu 2024), plus a pitch limit.
+6. Use the masks the papers use: **elevation ≥ 15°, SNR ≥ 30 dB-Hz**, about what we found empirically (33 dB-Hz).
+7. Target: about **0.1–0.2° heading at 0.893 m under open sky** (Xu 2024 got 0.1° at 1.1 m with similar-class hardware).
