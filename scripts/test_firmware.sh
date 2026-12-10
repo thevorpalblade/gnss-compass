@@ -8,7 +8,7 @@ CFLAGS=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize=addre
         -I"$ROOT/firmware/core" -I"$ROOT/firmware/apps/gnss_relay")
 A="$ROOT/firmware/apps/gnss_relay"
 cc "${CFLAGS[@]}" "$ROOT/firmware/core/ring.c" "$A/receiver.c" "$ROOT/firmware/tests/test_core.c" -o "$OUT/test_core"
-cc "${CFLAGS[@]}" -DVECTORS="\"$ROOT/tests/vectors\"" "$A/rawimu.c" "$A/ahrs.c" "$A/magcal.c" \
-   "$ROOT/firmware/tests/test_imu.c" -lm -o "$OUT/test_imu"
+cc "${CFLAGS[@]}" -DVECTORS="\"$ROOT/tests/vectors\"" "$A/rawimu.c" "$A/ahrs.c" "$A/magcal.c" "$A/clockfit.c" \
+   "$A/commands.c" "$A/skdelta.c" "$ROOT/firmware/core/settings.c" "$ROOT/firmware/tests/test_imu.c" -lm -o "$OUT/test_imu"
 "$OUT/test_core"
 "$OUT/test_imu"

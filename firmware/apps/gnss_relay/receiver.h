@@ -19,6 +19,12 @@ typedef struct {
     bool any_byte, any_msm, enabled_once, client_midline;
     uint32_t last_byte_ms, last_msm_ms, last_enable_ms, enabled_at_ms, last_client_ms;
     uint32_t n_frames, n_enables;
+    char line[96];         /* NMEA line being collected (text between RTCM frames) */
+    uint8_t line_len;
+    bool in_line;
+    char rmc[96];          /* last complete $..RMC sentence */
+    bool rmc_new;
+    uint32_t rmc_ms;
 } rx_t;
 
 void rx_init(rx_t *r);
@@ -28,5 +34,6 @@ bool rx_want_enable(const rx_t *r, uint32_t now_ms);
 void rx_mark_enabled(rx_t *r, uint32_t now_ms);
 bool rx_silent(const rx_t *r, uint32_t now_ms);
 size_t nmea_command(char *out, size_t cap, const char *body);                  /* "$body*CS\r\n" */
+int64_t rmc_gps_seconds(const char *rmc);   /* GPS s since 1980-01-06 (leap 18); -1 if invalid or no fix */
 
 #endif

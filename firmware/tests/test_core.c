@@ -161,7 +161,24 @@ static void test_nmea_command(void) {
     CHECK(strcmp(out, "$PAIR432,1*22\r\n") == 0);
 }
 
+static void test_rmc_capture(void) {
+    rx_t r;
+    rx_init(&r);
+    const char *rmc = "$GNRMC,123519.000,A,0000.000,N,00000.000,E,0.0,0.0,231226,,,A*7B\r\n";
+    uint8_t b[300];
+    size_t n = frame(b, 1077, 50);
+    rx_feed(&r, b, n, 100);
+    rx_feed(&r, (const uint8_t *)rmc, strlen(rmc), 200);
+    CHECK(r.rmc_new && r.rmc_ms == 200);
+    CHECK(strncmp(r.rmc, "$GNRMC,123519.000,A", 19) == 0);
+    /* 2026-12-23 12:35:19 UTC -> GPS seconds (leap 18) */
+    CHECK(rmc_gps_seconds(r.rmc) == 1482064537LL);
+    CHECK(rmc_gps_seconds("$GNRMC,123519.000,V,,,,,,,231226,,,N*00") == -1);
+    CHECK(rmc_gps_seconds("$GNRMC,123519.000,A,0000.000,N,00000.000,E,0.0,0.0,231226,,,A*00") == -1);
+}
+
 int main(void) {
+    test_rmc_capture();
     test_ring_basic();
     test_ring_overrun_drops_oldest();
     test_ring_counter_wraps();

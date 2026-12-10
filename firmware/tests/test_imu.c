@@ -7,6 +7,10 @@
 #include "ahrs.h"
 #include "magcal.h"
 #include "rawimu.h"
+#include "clockfit.h"
+#include "commands.h"
+#include "settings.h"
+#include "skdelta.h"
 
 #ifndef VECTORS
 #define VECTORS "tests/vectors"
@@ -185,6 +189,102 @@ static void test_monitor(void) {
     CHECK(mc_monitor_bad(&mo));
 }
 
+static void test_clockfit(void) {
+    cf_t cf;
+    cf_reset(&cf, 1.0);
+    /* Pico clock 20 ppm fast, offset 5 s, jitter +-3 us */
+    int64_t off = 5000000;
+    for (int i = 0; i < 20; i++) {
+        int64_t gps = (int64_t)i * 1000000;
+        int64_t pico = off + gps + gps / 50000 + ((i % 3) - 1) * 3;
+        CHECK(cf_add(&cf, pico, gps, 200));
+    }
+    int64_t pico = off + 25000000 + 25000000 / 50000;
+    CHECK(cf.valid);
+    CHECK(llabs(cf_map(&cf, pico) - 25000000) < 10);
+    CHECK(!cf_add(&cf, pico, 25000000 + 5000, 200));   /* outlier rejected */
+}
+
+static void test_timebase(void) {
+    tb_t tb;
+    tb_reset(&tb);
+    uint8_t flags;
+    CHECK(tb_state(&tb, 0) == TB_NONE);
+    CHECK(tb_time(&tb, 1234, &flags) == 1234 && (flags & RAW_FLAG_PICO_TIME));
+    for (int s = 0; s < 5; s++) {
+        uint64_t edge = 1000000ull + (uint64_t)s * 1000020ull;
+        tb_edge(&tb, edge);
+        tb_label(&tb, 1450528537LL + s, edge + 300000);
+    }
+    uint64_t now = 1000000ull + 4 * 1000020ull + 500000;
+    CHECK(tb_state(&tb, now) == TB_GPS);
+    int64_t t = tb_time(&tb, now, &flags);
+    CHECK(!(flags & RAW_FLAG_PICO_TIME));
+    CHECK(llabs(t - ((1450528537LL + 4) * 1000000 + 499990)) < 20);
+    /* label without a recent edge is ignored */
+    tb_label(&tb, 1450528537LL + 9, now + 3000000);
+    CHECK(tb.pps_count == 5);
+    CHECK(tb_state(&tb, now + 3500000) == TB_PICO);
+    /* truth time of week -> full GPS ms, nearest week */
+    int64_t week_ms = 604800000LL;
+    int64_t full = tb_full_gps_ms(&tb, now, (uint32_t)(((1450528537LL + 4) * 1000) % week_ms));
+    CHECK(full == (1450528537LL + 4) * 1000);
+}
+
+static void test_commands(void) {
+    cmd_t c = cmd_parse("truth 123456789 182.5 0.4 6.2");
+    CHECK(c.kind == CMD_TRUTH && c.tow_ms == 123456789u);
+    CHECK(fabsf(c.heading_deg - 182.5f) < 1e-4f && fabsf(c.sigma_deg - 0.4f) < 1e-4f && fabsf(c.variation_deg - 6.2f) < 1e-4f);
+    CHECK(cmd_parse("truth 1 2").kind == CMD_BAD);
+    c = cmd_parse("orient x=fwd z=up");
+    CHECK(c.kind == CMD_ORIENT);
+    int8_t want[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
+    CHECK(memcmp(c.orient, want, 9) == 0);
+    c = cmd_parse("orient y=fwd z=down");   /* board y forward, z down -> board x = port */
+    float in[3] = {1, 2, 3}, out[3];
+    orient_apply(c.orient, in, out);
+    CHECK(c.kind == CMD_ORIENT && out[0] == 2 && out[1] == -1 && out[2] == 3);
+    CHECK(cmd_parse("orient x=fwd y=aft").kind == CMD_BAD);
+    CHECK(cmd_parse("level").kind == CMD_LEVEL);
+    CHECK(cmd_parse("magcal swing").kind == CMD_MAGCAL_SWING);
+    CHECK(cmd_parse("magcal reset").kind == CMD_MAGCAL_RESET);
+    CHECK(cmd_parse("imu").kind == CMD_IMU);
+    CHECK(cmd_parse("status").kind == CMD_NONE);
+}
+
+static void test_skdelta(void) {
+    char b[400];
+    sk_attitude(b, sizeof b, 0.0123f, -0.0045f, 0.0012f);
+    CHECK(strcmp(b, "{\"updates\":[{\"$source\":\"gnss-relay.imu\",\"values\":[{\"path\":\"navigation.attitude\","
+                    "\"value\":{\"roll\":0.01230,\"pitch\":-0.00450,\"yaw\":null}},{\"path\":\"navigation.rateOfTurn\","
+                    "\"value\":0.00120}]}]}\n") == 0);
+    sk_heading(b, sizeof b, true, -0.5f);
+    CHECK(strstr(b, "\"path\":\"navigation.headingMagnetic\",\"value\":5.78319") != NULL);
+    sk_heading(b, sizeof b, false, 1.0f);
+    CHECK(strstr(b, "\"path\":\"navigation.headingCompass\",\"value\":1.00000") != NULL);
+    sk_pressure(b, sizeof b, 101325.4f);
+    CHECK(strstr(b, "\"path\":\"environment.outside.pressure\",\"value\":101325.4") != NULL);
+    sk_temperature(b, sizeof b, 296.15f);
+    CHECK(strstr(b, "\"path\":\"environment.inside.temperature\",\"value\":296.15") != NULL);
+}
+
+static void test_settings(void) {
+    settings_t s, d;
+    settings_default(&s);
+    CHECK(s.orient[0] == 1 && s.orient[4] == -1 && s.orient[8] == -1 && s.cal_kind == MC_NONE);
+    s.level_pitch = 0.01f;
+    s.A[1] = 0.25f;
+    s.cal_kind = MC_TRUTH;
+    uint8_t buf[256];
+    size_t n = settings_encode(&s, buf);
+    CHECK(n > 0 && n <= 256);
+    CHECK(settings_decode(buf, n, &d) && memcmp(&s, &d, sizeof s) == 0);
+    buf[20] ^= 1;
+    CHECK(!settings_decode(buf, n, &d));
+    memset(buf, 0xFF, sizeof buf);
+    CHECK(!settings_decode(buf, sizeof buf, &d));
+}
+
 int main(void) {
     test_frames();
     test_ahrs_matches_python();
@@ -192,6 +292,11 @@ int main(void) {
     test_magcal_rejects_few_bins();
     test_swing();
     test_monitor();
+    test_clockfit();
+    test_timebase();
+    test_commands();
+    test_skdelta();
+    test_settings();
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

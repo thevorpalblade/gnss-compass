@@ -17,7 +17,26 @@ void rx_feed(rx_t *r, const uint8_t *d, uint32_t n, uint32_t now) {
         uint8_t b = d[i];
         switch (r->st) {
         case S_SYNC:
-            if (b == 0xD3) r->st = S_LEN1;
+            if (b == 0xD3) {
+                r->st = S_LEN1;
+                r->in_line = false;
+            } else if (b == '$') {
+                r->in_line = true;
+                r->line_len = 0;
+                r->line[r->line_len++] = '$';
+            } else if (r->in_line) {
+                if (b == '\n' || r->line_len >= sizeof r->line - 1) {
+                    r->line[r->line_len] = 0;
+                    r->in_line = false;
+                    if (b == '\n' && r->line_len > 7 && memcmp(r->line + 3, "RMC,", 4) == 0) {
+                        memcpy(r->rmc, r->line, (size_t)r->line_len + 1);
+                        r->rmc_new = true;
+                        r->rmc_ms = now;
+                    }
+                } else if (b != '\r') {
+                    r->line[r->line_len++] = (char)b;
+                }
+            }
             break;
         case S_LEN1:
             if (b & 0xFC) {
@@ -93,4 +112,37 @@ size_t nmea_command(char *out, size_t cap, const char *body) {
     for (const char *p = body; *p; p++) cs ^= (uint8_t)*p;
     int n = snprintf(out, cap, "$%s*%02X\r\n", body, cs);
     return n < 0 ? 0 : (size_t)n;
+}
+
+static int64_t days_from_civil(int y, int m, int d) {   /* days since 1970-01-01 */
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static const char *field(const char *s, int n) {
+    while (n-- > 0) {
+        s = strchr(s, ',');
+        if (!s) return NULL;
+        s++;
+    }
+    return s;
+}
+
+int64_t rmc_gps_seconds(const char *rmc) {
+    const char *star = strchr(rmc, '*');
+    if (rmc[0] != '$' || !star) return -1;
+    uint8_t cs = 0;
+    for (const char *p = rmc + 1; p < star; p++) cs ^= (uint8_t)*p;
+    unsigned want;
+    if (sscanf(star + 1, "%2x", &want) != 1 || want != cs) return -1;
+    const char *t = field(rmc, 1), *st = field(rmc, 2), *dt = field(rmc, 9);
+    if (!t || !st || !dt || *st != 'A') return -1;
+    int hh, mm, ss, dd, mo, yy;
+    if (sscanf(t, "%2d%2d%2d", &hh, &mm, &ss) != 3 || sscanf(dt, "%2d%2d%2d", &dd, &mo, &yy) != 3) return -1;
+    int64_t days = days_from_civil(2000 + yy, mo, dd) - days_from_civil(1980, 1, 6);
+    return days * 86400 + hh * 3600 + mm * 60 + ss + 18;
 }
