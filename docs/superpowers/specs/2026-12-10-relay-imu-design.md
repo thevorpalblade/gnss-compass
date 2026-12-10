@@ -58,11 +58,13 @@ New files (the relay program grows; the shared core gains a settings store):
 | `core/settings.c/h` | One versioned, CRC-checked settings record in the last 4 KB flash sector (outside the lower half reserved for a future A/B update layout). Orientation, level trim, compass calibration, calibration metadata |
 | `core/i2c_bus.c/h` | I²C1 setup, register read/write with timeouts, bus recovery (9 clock pulses on SCL, then a STOP) |
 | `apps/gnss_relay/imu.c/h` | LSM6DSO: gyro ±500 dps, accel ±4 g, both 104 Hz into the FIFO **with the chip's timestamp** (25 µs ticks), drained each loop; LIS3MDL: ±4 gauss, 40 Hz, ultra-high-performance; LPS22DF: 10 Hz. WHO_AM_I checks at start-up |
-| `apps/gnss_relay/timebase.c/h` | PPS edge captured in a GPIO interrupt (Pico µs). With the GPS second from the base receiver's MSM7 epoch time, fits Pico-µs → GPS time (offset + drift) and LSM6DSO ticks → Pico µs. States: `NONE`, `PICO` (no PPS: Pico clock only), `GPS` (locked) |
-| `apps/gnss_relay/rawimu.c/h` | Encodes raw frames for port 2103 and USB |
+| `apps/gnss_relay/clockfit.c/h` | PPS edge captured in a GPIO interrupt (Pico µs). With the GPS second from the base receiver's RMC sentence, fits Pico-µs → GPS time (offset + drift) and LSM6DSO ticks → Pico µs. States: `NONE`, `PICO` (no PPS: Pico clock only), `GPS` (locked) |
+| `apps/gnss_relay/rawimu.c/h` | Encodes raw frames for port 2103 |
 | `apps/gnss_relay/ahrs.c/h` | Mahony filter at 104 Hz: gyro integration; accelerometer correction weighted down when \|a\| differs from 1 g; magnetometer correction (heading only) once calibrated. Applies orientation, level trim and calibration |
 | `apps/gnss_relay/magcal.c/h` | Heading-binned accumulation and a 12-parameter linear fit; accept/reject rules; manual swing |
-| `apps/gnss_relay/signalk.c/h` | SignalK delta JSON on TCP 2104 (newline-delimited) |
+| `apps/gnss_relay/skdelta.c/h` | SignalK delta JSON lines for TCP 2104 |
+| `apps/gnss_relay/imu_app.c/h` | Glue: polling, timestamps, filter, calibration, streams, commands, `imu` status |
+| `core/settings_flash.c/h` | Loads and saves the settings record in flash (`flash_safe_execute`) |
 | `apps/gnss_relay/commands.c/h` | Parses the new status commands (`truth`, `orient`, `level`, `magcal`, `imu`) |
 
 Pure logic (frames, timebase maths, AHRS, magcal, command parsing, settings encoding) has no SDK dependency
@@ -87,9 +89,9 @@ length and payload.
 |---|---|---|
 | 1 inertial | `t` (i64 GPS µs since GPS epoch, or Pico µs if flagged), flags (u8), gyro xyz (3 × i16, raw counts), accel xyz (3 × i16) | 104 Hz |
 | 2 magnetic | `t`, flags, mag xyz (3 × i16) | 40 Hz |
-| 3 pressure | `t`, flags, pressure (u24, raw, Pa × 4096 / 100), temperature (i16, 0.01 °C) | 10 Hz |
+| 3 pressure | `t`, flags, pressure (u32, raw, hPa × 4096), temperature (i16, 0.01 °C) | 10 Hz |
 | 4 time | `t`, state (u8), PPS count (u32), offset (i32 µs), drift (i32 ppb), last PPS jitter (u16 µs) | 1 Hz |
-| 5 config | Scale factors, orientation, calibration in use (so recordings are self-describing) | On connect and on change |
+| 5 config | Scale factors, orientation, calibration in use (so recordings are self-describing) | Every 10 s and on change |
 
 Flags bit 0 = timestamp on Pico clock (no GPS lock). Raw counts plus the config frame keep recordings exact;
 scale factors are applied by the reader.
@@ -101,7 +103,8 @@ settings. A missing or failing sensor never stops the GNSS relay: retry with bac
 retry with bus recovery and a soft reset of each chip; `imu` status shows the state. The sensor is powered
 from 3V3 OUT, so the firmware cannot power-cycle it; a sensor that stays stuck needs a power cycle of the box.
 
-**Timing:** each PPS edge pairs with the next MSM7 epoch time (the edge marks that epoch's second). Offset and
+**Timing:** each PPS edge is labelled by the base receiver's next `$G?RMC` sentence (UTC date and time + 18
+leap seconds = GPS seconds; it arrives within a second of the edge it names). Offset and
 drift from a running fit over the last 16 pulses; a pulse more than 200 µs off the prediction is ignored.
 No PPS for 3 s: state `PICO`, samples flagged, timestamps continue from the last fit.
 
@@ -117,24 +120,28 @@ moving).
 **Compass calibration:**
 - Model: `m_raw = A · R(ψ_mag, pitch, roll)ᵀ · (cos dip, 0, sin dip) + b`, with `A` (3×3: soft iron, scale
   and mounting yaw) and `b` (hard iron), 12 numbers, plus the dip angle. `ψ_mag` comes from truth, pitch and
-  roll from the attitude filter. Not linear in dip, so it is solved by Gauss–Newton (13 unknowns), started
-  from the current calibration or identity. The Python prototype settles the solver details before the C port.
+  roll from the attitude filter. For a fixed dip the fit is linear (A and b, 12 unknowns), so the dip is
+  found by a golden-section search over 0–89°, each step an O(1) solve from running sums. A small ridge
+  term pulls towards the current calibration (or 0.5·I, b = 0 when there is none). With small tilts A's
+  z-column, b_z and the dip are poorly separated, but the heading within the tilt range seen stays correct.
 - Use: given `m_raw`, pitch and roll, the heading is the `ψ` that best fits the model (closed form after
   removing `b` and applying `A⁻¹`).
-- Truth: `truth <gps_ms> <heading_deg> <sigma_deg> <variation_deg>` lines from the Pi, sent once per second
+- Truth: `truth <tow_ms> <heading_deg> <sigma_deg> <variation_deg>` lines (GPS time of week in ms, as the
+  solver reports it; the relay resolves the week from its own GPS time) from the Pi, sent once per second
   only while its solver is tracking with fixed integers. The node pairs each with the magnetometer and
   attitude samples at that GPS time, so it's not "roughly now". Magnetic heading truth = true heading −
   variation.
 - Sample filter: rate of turn < 3 °/s, pitch and roll steady (change < 1° over 2 s), `sigma` < 1°, truth
   less than 2 s old.
-- Accumulation in twelve 30° heading bins, at most 64 stored samples per bin (newest replace oldest, about
-  14 KB in total), so long straight runs can't swamp the fit.
+- Accumulation in twelve 30° heading bins, at most 32 stored samples per bin (newest replace oldest, about
+  18 KB in total), so long straight runs can't swamp the fit. A bin counts as filled at 4 samples.
 - Accept: at least 8 of 12 bins filled and residual < 1.5° RMS. The accepted calibration is written to
   flash and used immediately.
 - Monitoring: residual of fresh truth against the active calibration; above 3° RMS over 10 minutes → status
   `recalibrating` and bins restart.
 - Manual swing (`magcal swing`): collects magnetometer samples through ≥ 360° of rotation (gyro-integrated),
-  fits hard and soft iron as an ellipsoid. Cannot learn mounting yaw or variation; marked as such.
+  fits a horizontal ellipse (hard iron x/y, soft-iron x/y scale). Cannot learn mounting yaw, variation or
+  vertical errors; marked as such, and a later truth calibration replaces it.
 - `magcal reset` clears to uncalibrated.
 
 **SignalK (port 2104):** newline-delimited delta messages with `$source` `gnss-relay.imu`, SI units:
