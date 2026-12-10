@@ -99,3 +99,17 @@ def test_msm7_phase_matches_rtklib(tmp_path):
                 assert abs(d - round(d)) < 0.002, (t, sat, o.code, o.cp_cyc, r)
                 n += 1
     assert n > 1000
+def test_decode_eph_plausible():
+    raw = (DS / "base.rtcm3").read_bytes()
+    ephs = [rtcm.decode_eph(fr) for _, mt, fr in gnsslog.iter_frames(raw) if mt in rtcm.EPH_TYPES]
+    ephs = [e for e in ephs if e]
+    by = {s: [e for e in ephs if e.sat[0] == s] for s in "GEC"}
+    assert all(by[s] for s in "GEC"), {s: len(v) for s, v in by.items()}
+    for e in by["G"]:
+        assert 5150 < e.sqrtA < 5160 and 0 <= e.e < 0.05
+        assert 0.85 < e.i0 < 1.05                     # ~55 deg
+        assert 0 <= e.toe < 604800 and e.toe % 16 == 0
+    for e in by["E"]:
+        assert 5435 < e.sqrtA < 5445 and 0.9 < e.i0 < 1.05   # ~56 deg
+    for e in by["C"]:
+        assert 5280 < e.sqrtA < 6500                  # MEO ~5282, IGSO ~6493

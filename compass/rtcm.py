@@ -109,3 +109,83 @@ def decode_msm7(frame: bytes) -> MsmMsg | None:
         out.setdefault(f"{sys}{s:02d}", []).append(
             SigObs(code, f, pr, cp, cnr[k] / 16.0, lock[k], bool(half[k])))
     return MsmMsg(sys, tow_ms, multi, out)
+PI = 3.1415926535898           # GPS ICD value
+EPH_TYPES = (1019, 1042, 1046)
+_SC = PI                       # semicircles -> radians
+
+
+@dataclass
+class Eph:
+    sat: str
+    week: int
+    toe: float
+    toc: float
+    sqrtA: float
+    e: float
+    i0: float
+    omega0: float
+    omega: float
+    M0: float
+    dn: float
+    idot: float
+    omegadot: float
+    cuc: float
+    cus: float
+    crc: float
+    crs: float
+    cic: float
+    cis: float
+    af0: float
+    af1: float
+    af2: float
+    iode: int
+    health: int
+
+
+# (name or None, bits, signed, scale) in transmission order after the 12-bit message number
+_GPS1019 = [("prn", 6, 0, 1), ("week", 10, 0, 1), (None, 4, 0, 1), (None, 2, 0, 1),
+            ("idot", 14, 1, 2**-43 * _SC), ("iode", 8, 0, 1), ("toc", 16, 0, 16),
+            ("af2", 8, 1, 2**-55), ("af1", 16, 1, 2**-43), ("af0", 22, 1, 2**-31), (None, 10, 0, 1),
+            ("crs", 16, 1, 2**-5), ("dn", 16, 1, 2**-43 * _SC), ("M0", 32, 1, 2**-31 * _SC),
+            ("cuc", 16, 1, 2**-29), ("e", 32, 0, 2**-33), ("cus", 16, 1, 2**-29),
+            ("sqrtA", 32, 0, 2**-19), ("toe", 16, 0, 16), ("cic", 16, 1, 2**-29),
+            ("omega0", 32, 1, 2**-31 * _SC), ("cis", 16, 1, 2**-29), ("i0", 32, 1, 2**-31 * _SC),
+            ("crc", 16, 1, 2**-5), ("omega", 32, 1, 2**-31 * _SC), ("omegadot", 24, 1, 2**-43 * _SC),
+            (None, 8, 1, 1), ("health", 6, 0, 1)]
+_GAL1046 = [("prn", 6, 0, 1), ("week", 12, 0, 1), ("iode", 10, 0, 1), (None, 8, 0, 1),
+            ("idot", 14, 1, 2**-43 * _SC), ("toc", 14, 0, 60), ("af2", 6, 1, 2**-59),
+            ("af1", 21, 1, 2**-46), ("af0", 31, 1, 2**-34), ("crs", 16, 1, 2**-5),
+            ("dn", 16, 1, 2**-43 * _SC), ("M0", 32, 1, 2**-31 * _SC), ("cuc", 16, 1, 2**-29),
+            ("e", 32, 0, 2**-33), ("cus", 16, 1, 2**-29), ("sqrtA", 32, 0, 2**-19),
+            ("toe", 14, 0, 60), ("cic", 16, 1, 2**-29), ("omega0", 32, 1, 2**-31 * _SC),
+            ("cis", 16, 1, 2**-29), ("i0", 32, 1, 2**-31 * _SC), ("crc", 16, 1, 2**-5),
+            ("omega", 32, 1, 2**-31 * _SC), ("omegadot", 24, 1, 2**-43 * _SC),
+            (None, 10, 1, 1), (None, 10, 1, 1), ("health", 2, 0, 1)]
+_BDS1042 = [("prn", 6, 0, 1), ("week", 13, 0, 1), (None, 4, 0, 1), ("idot", 14, 1, 2**-43 * _SC),
+            ("iode", 5, 0, 1), ("toc", 17, 0, 8), ("af2", 11, 1, 2**-66), ("af1", 22, 1, 2**-50),
+            ("af0", 24, 1, 2**-33), (None, 5, 0, 1), ("crs", 18, 1, 2**-6),
+            ("dn", 16, 1, 2**-43 * _SC), ("M0", 32, 1, 2**-31 * _SC), ("cuc", 18, 1, 2**-31),
+            ("e", 32, 0, 2**-33), ("cus", 18, 1, 2**-31), ("sqrtA", 32, 0, 2**-19),
+            ("toe", 17, 0, 8), ("cic", 18, 1, 2**-31), ("omega0", 32, 1, 2**-31 * _SC),
+            ("cis", 18, 1, 2**-31), ("i0", 32, 1, 2**-31 * _SC), ("crc", 18, 1, 2**-6),
+            ("omega", 32, 1, 2**-31 * _SC), ("omegadot", 24, 1, 2**-43 * _SC),
+            (None, 10, 1, 1), (None, 10, 1, 1), ("health", 1, 0, 1)]
+_EPH = {1019: ("G", _GPS1019), 1046: ("E", _GAL1046), 1042: ("C", _BDS1042)}
+
+
+def decode_eph(frame: bytes) -> Eph | None:
+    b = Bits(frame[3:-3])
+    mt = b.u(12)
+    if mt not in _EPH:
+        return None
+    sysc, spec = _EPH[mt]
+    v = {}
+    for name, bits, signed, scale in spec:
+        x = b.s(bits) if signed else b.u(bits)
+        if name:
+            v[name] = x * scale
+    prn = int(v.pop("prn"))
+    if prn == 0:
+        return None
+    return Eph(sat=f"{sysc}{prn:02d}", week=int(v.pop("week")), iode=int(v.pop("iode")),
+               health=int(v.pop("health")), **v)
