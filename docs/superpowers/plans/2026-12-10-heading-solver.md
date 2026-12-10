@@ -1826,11 +1826,15 @@ def start(sk):
 def test_tracks_rolling_baseline():
     sk = synth.sky(seed=3)
     t = start(sk)
+    M0 = dict(t.M)
     for k in range(1, 30):
         b, r, g = synth.epochs(b_at(k), sk, 1000 * k, noise_cyc=0.02, seed=k)
         res = t.step(form_dd(b, r, g, CFG))
         assert res.ok, (k, res.reason)
-        assert np.linalg.norm(res.fit.b - b_at(k)) < 0.01
+        d = res.fit.b - b_at(k)
+        # noise 0.02 cycle/obs: sigma ~3 mm horizontal, ~8 mm vertical for this sky
+        assert np.hypot(d[0], d[1]) < 0.015 and abs(d[2]) < 0.035, (k, d)
+    assert t.M == M0          # integers never changed
 
 
 def test_flagged_slip_is_refixed():
