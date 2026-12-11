@@ -335,6 +335,27 @@ class AttitudeFilter:
         """Yaw rate about the vertical, rad/s, positive turning to starboard."""
         return float((qmat(self.q) @ self.w)[2])
 
+    def predict_baseline(self, t):
+        """(u, sigma_az, sigma_tilt): the baseline direction (NED unit vector) at GPS time t, carried back
+        from the newest sample with the gyro, and its 1-sigma azimuth and tilt (rad). None unless the
+        filter has a heading and samples cover t."""
+        if self.state != "heading" or self.t is None:
+            return None
+        r = self.relative_world(min(t, self.t), self.t)
+        if r is None:
+            return None
+        M, u1 = r
+        R = qmat(self.q)
+        e1 = np.cross(DOWN, u1)
+        e1 /= np.linalg.norm(e1)
+        E = np.vstack([e1, np.cross(u1, e1)])
+        H = np.zeros((2, 8))
+        H[:, 0:3] = E @ (-R @ skew(self.b))
+        H[:, 7] = E @ (R @ self._db())
+        C = H @ self.P @ H.T
+        cos_t = max(math.hypot(u1[0], u1[1]), 1e-6)
+        return M @ u1, math.sqrt(max(C[0, 0], 0.0)) / cos_t, math.sqrt(max(C[1, 1], 0.0))
+
     def bias_sigma(self) -> np.ndarray:
         return np.sqrt(np.maximum(np.diag(self.P)[3:6], 0.0))
 

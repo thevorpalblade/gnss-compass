@@ -15,7 +15,8 @@ class Fusion:
         self.stack_aid = StackAid(self.filter)
         self.window = WindowCheck()
         self.coast_out = coast_out_sigma_deg
-        self.counts = {"fixes": 0, "accepted": 0, "gated": 0, "unusable": 0, "resets": 0}
+        self.counts = {"fixes": 0, "accepted": 0, "gated": 0, "unusable": 0, "resets": 0, "aid_resets": 0,
+                       "unconfirmed": 0}
 
     def feed_imu(self, data: bytes):
         for smp in self.imu.feed(data):
@@ -36,12 +37,21 @@ class Fusion:
             if why != "no-fix":
                 self.counts["unusable"] += 1
             return None
+        if "unconfirmed" in sol.flags:
+            # made with the filter's own prediction: feeding it back would let the window creep (lock-in)
+            self.counts["unconfirmed"] += 1
+            return None
         self.counts["fixes"] += 1
+        if "aid-disagree" in sol.flags and self.filter.state == "heading":
+            # a strong unaided fix outside the gyro's window: doubt the heading rather than refuse the fix
+            self.filter.reset_heading()
+            self.counts["aid_resets"] += 1
         r = self.filter.update_fix(sol.tow_ms, sol.baseline_enu, math.radians(sol.sigma_heading_deg),
                                    math.radians(sol.sigma_roll_deg if sol.sigma_roll_deg is not None
                                                 else sol.sigma_heading_deg))
         if r.accepted:
             self.counts["accepted"] += 1
+            self.stack_aid.confirmed_t = self.filter.last_fix_t
             if self.window.add(r.nis):
                 self.filter.reset_heading()
                 self.counts["resets"] += 1
@@ -71,4 +81,4 @@ class Fusion:
         bias = " ".join(f"{math.degrees(x):.3f}" for x in f.bg)
         return (f"fusion {f.state}{head}  gyro bias {bias} deg/s  "
                 f"fixes {c['fixes']} accepted {c['accepted']} gated {c['gated']} unusable {c['unusable']} "
-                f"resets {c['resets']}  imu dropped {self.imu.dropped_pico_time + self.imu.dropped_no_config}")
+                f"resets {c['resets']} aid resets {c['aid_resets']} unconfirmed {c['unconfirmed']}  imu dropped {self.imu.dropped_pico_time + self.imu.dropped_no_config}")
