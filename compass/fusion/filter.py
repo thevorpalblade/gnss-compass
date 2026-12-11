@@ -1,11 +1,14 @@
 """Error-state Kalman filter: attitude from the gyro, the GNSS baseline and gravity.
 
-Nominal state: q (body FRD -> NED), gyro bias bg (rad/s), z-gyro scale error s.
-Error state (7): dtheta (body frame, q_true = q * exp(dtheta)), dbg (3), ds (1).
+Nominal state: q (body FRD -> NED), gyro bias bg (rad/s), z-gyro scale error s, mount elevation e (rad).
+Error state (8): dtheta (body frame, q_true = q * exp(dtheta)), dbg (3), ds (1), de (1).
+e tilts the baseline out of the IMU's frame about the body axis across it: antennas at different heights, or
+an IMU not quite square to the rod. Gravity holds roll, so e is observable; it is kept across restarts.
 A GNSS fix measures the baseline direction (2 dof: heading and heel). Rotation about the baseline (pitch,
 for an athwartships rod) is invisible to GNSS, so pitch comes from gravity. Fixes arrive late, so each is
 applied at its own time: rewind to the stored state, update, re-propagate the stored samples.
-States: "off" (no IMU yet) -> "tilt" (gravity only, heading unknown) -> "heading" (after a fix)."""
+States: "off" (no IMU yet) -> "tilt" (gravity only, heading unknown) -> "heading" (after acq_n fixes that
+agree with each other through the gyro: a single fix is never taken on trust)."""
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -21,8 +24,11 @@ DOWN = np.array([0.0, 0.0, 1.0])
 
 @dataclass
 class Params:
-    gyro_noise: float = math.radians(0.05)          # rad/s/sqrt(Hz), Yoder 2022 Table II
-    bias_rw: float = math.radians(30 / 3600) / 10   # rad/s/sqrt(s): about 30 deg/h per 100 s
+    # Measured on the relay's LSM6DSO, 1.37 h still (docs/findings.md): noise 0.0025-0.0032 deg/s/sqrt(Hz), bias
+    # instability 2-4 deg/h, but offsets move 0.013-0.022 deg/s per deg C. Noise is set at 2x; the bias random walk
+    # is sized for temperature (10 C/h over ~10 min: 0.0014 deg/s/sqrt(s)), not for the much smaller instability.
+    gyro_noise: float = math.radians(0.0064)        # rad/s/sqrt(Hz)
+    bias_rw: float = math.radians(0.0014)           # rad/s/sqrt(s)
     scale_rw: float = 1e-5                          # 1/sqrt(s)
     bias0: float = math.radians(1.0)                # rad/s, initial 1-sigma (raw offsets ~0.8 deg/s)
     bias0_still: float = math.radians(0.05)         # ... when the start-up window was still
@@ -33,9 +39,18 @@ class Params:
     acc_gate: float = 0.5                           # skip gravity when | |f| - g | exceeds this
     gravity_every: float = 1.0                      # s, averaging window for the gravity measurement
     fix_sigma_floor: float = math.radians(1.0)      # the solver's sigma is optimistic: multipath wander
+    fix_tilt_floor: float = math.radians(2.0)       # GNSS elevation wanders more than azimuth
+    mount0: float = math.radians(10.0)              # prior 1-sigma of the mount elevation
+    mount_rw: float = math.radians(0.01)            # rad/sqrt(s): lets a knocked rod be relearnt
+    acq_n: int = 3                                  # agreeing fixes needed to take a heading from scratch
+    acq_agree: float = math.radians(3.0)            # ... their innovations within this of each other
+    acq_window: float = 10.0                        # ... all within this many seconds
+    reset_sigma: float = math.radians(15.0)         # heading 1-sigma after reset_heading()
+    gap_hold: float = 5.0                           # s: shorter IMU gaps keep the attitude ...
+    gap_rate: float = math.radians(3.0)             # ... with this 1-sigma rate (rad/s) of unseen rotation
     fix_gate: float = 13.82                         # chi-square, 2 dof, p = 1e-3
     keep_s: float = 8.0                             # stored samples and states
-    max_gap: float = 0.5                            # s without samples -> start again
+    max_gap: float = 0.5                            # s without samples -> a gap (see gap_hold)
 
 
 @dataclass
@@ -47,9 +62,13 @@ class FixResult:
 
 class AttitudeFilter:
     def __init__(self, b_body, params: Params = Params()):
-        self.b = np.asarray(b_body, float) / np.linalg.norm(b_body)
+        self.b0 = np.asarray(b_body, float) / np.linalg.norm(b_body)
         self.p = params
         self.speed = 0.0          # m/s over ground, for the centripetal term; set by the caller
+        self.e, self.e_var = 0.0, params.mount0 ** 2
+        x = np.cross(self.b0, DOWN)                # the body axis across the baseline (forward, for a rod)
+        self.across = x / np.linalg.norm(x)
+        self.c = np.cross(self.across, self.b0)    # b0 tilted by +90 deg about it
         self._off()
 
     # -- state -------------------------------------------------------------------------------------
@@ -58,10 +77,11 @@ class AttitudeFilter:
         self.q = np.array([1.0, 0.0, 0.0, 0.0])
         self.bg = np.zeros(3)
         self.s = 0.0
-        self.P = np.zeros((7, 7))
+        self.P = np.zeros((8, 8))
         self.t = None
+        self.acq: list = []             # (time, innovation azimuth) of recent fixes while in "tilt"
         self.w = np.zeros(3)
-        self.hist: deque = deque()      # (sample, q, bg, s, P) after each propagation
+        self.hist: deque = deque()      # (sample, q, bg, s, e, P) after each propagation
         self.last_fix_t = None
         self._win_reset()
 
@@ -70,14 +90,26 @@ class AttitudeFilter:
         self.win_g, self.win_g2 = np.zeros(3), np.zeros(3)
         self.win_a, self.win_res, self.win_fp = np.zeros(3), np.zeros(3), np.zeros(3)
 
+    @property
+    def b(self):
+        """The baseline direction in the body frame, tilted by the mount elevation."""
+        return math.cos(self.e) * self.b0 + math.sin(self.e) * self.c
+
+    @b.setter
+    def b(self, v):
+        self.b0 = np.asarray(v, float)
+
+    def _db(self):
+        return -math.sin(self.e) * self.b0 + math.cos(self.e) * self.c
+
     def _world_cov(self):
         R = qmat(self.q)
-        return R, R @ self.P[0:3, 0:3] @ R.T, R @ self.P[0:3, 3:7]
+        return R, R @ self.P[0:3, 0:3] @ R.T, R @ self.P[0:3, 3:]
 
     def _set_world_cov(self, R, Cw, Cwb):
         self.P[0:3, 0:3] = R.T @ Cw @ R
-        self.P[0:3, 3:7] = R.T @ Cwb
-        self.P[3:7, 0:3] = self.P[0:3, 3:7].T
+        self.P[0:3, 3:] = R.T @ Cwb
+        self.P[3:, 0:3] = self.P[0:3, 3:].T
 
     def _set_yaw_var(self, var):
         R, Cw, Cwb = self._world_cov()
@@ -87,10 +119,10 @@ class AttitudeFilter:
         self._set_world_cov(R, Cw, Cwb)
 
     def reset_heading(self):
-        """Forget the heading (e.g. after an inconsistent run of fixes); the next fix sets it again."""
-        if self.state == "heading":
-            self.state = "tilt"
-            self._set_yaw_var(math.pi ** 2)
+        """Doubt the heading (an inconsistent run of fixes): widen it to reset_sigma, keeping the gyro's
+        estimate. Fixes that disagree by more than a few reset_sigma are still refused."""
+        if self.state == "heading" and self.sigma_heading_deg() < math.degrees(self.p.reset_sigma):
+            self._set_yaw_var(self.p.reset_sigma ** 2)
 
     def _init_tilt(self, f, g_mean, g_std):
         pitch = math.atan2(f[0], math.hypot(f[1], f[2]))
@@ -99,10 +131,11 @@ class AttitudeFilter:
         still = float(np.max(g_std)) < self.p.still_max
         self.bg = g_mean.copy() if still else np.zeros(3)
         b0 = self.p.bias0_still if still else self.p.bias0
-        self.P = np.diag([0, 0, 0, b0 ** 2, b0 ** 2, b0 ** 2, self.p.scale0 ** 2]).astype(float)
+        self.P = np.diag([0, 0, 0, b0 ** 2, b0 ** 2, b0 ** 2, self.p.scale0 ** 2, self.e_var]).astype(float)
         R = qmat(self.q)
         self._set_world_cov(R, np.diag([self.p.tilt0 ** 2, self.p.tilt0 ** 2, math.pi ** 2]),
-                            np.zeros((3, 4)))
+                            np.zeros((3, 5)))
+        self.acq = []
         self.state = "tilt"
 
     # -- propagation -------------------------------------------------------------------------------
@@ -112,16 +145,17 @@ class AttitudeFilter:
         w[2] *= 1.0 - self.s
         self.w = w
         self.q = qnorm(qmul(self.q, qexp(w * dt)))
-        F = np.eye(7)
+        F = np.eye(8)
         F[0:3, 0:3] -= skew(w) * dt
         F[0:3, 3:6] = -np.eye(3) * dt
         F[2, 6] = -m[2] * dt
         p = self.p
-        Q = np.array([p.gyro_noise ** 2] * 3 + [p.bias_rw ** 2] * 3 + [p.scale_rw ** 2]) * dt
+        Q = np.array([p.gyro_noise ** 2] * 3 + [p.bias_rw ** 2] * 3 + [p.scale_rw ** 2, p.mount_rw ** 2]) * dt
         self.P = F @ self.P @ F.T + np.diag(Q)
+        self.e_var = self.P[7, 7]
 
     def _record(self, smp):
-        self.hist.append((smp, self.q.copy(), self.bg.copy(), self.s, self.P.copy()))
+        self.hist.append((smp, self.q.copy(), self.bg.copy(), self.s, self.e, self.P.copy()))
         while self.hist and self.hist[0][0].t < smp.t - self.p.keep_s:
             self.hist.popleft()
 
@@ -131,14 +165,22 @@ class AttitudeFilter:
             dt = smp.t - self.t
             if dt <= 0:
                 return
-            if dt > self.p.max_gap:
+            if dt > self.p.gap_hold:
                 self._off()
+            elif dt > self.p.max_gap and self.state != "off":
+                self._bridge_gap(dt)
             elif self.state != "off":
                 self._propagate(smp, dt)
         self.t = smp.t
         if self.state != "off":
             self._record(smp)
         self._window(smp)
+
+    def _bridge_gap(self, dt):
+        """Samples missing for dt s (a dropped link): keep the attitude, allow for unseen rotation. The
+        history cannot be rewound across the gap, so fixes from before it are refused as stale."""
+        self.P[0:3, 0:3] += np.eye(3) * (self.p.gap_rate * dt) ** 2
+        self.hist.clear()
 
     def _window(self, smp):
         if self.win_t0 is None:
@@ -175,16 +217,18 @@ class AttitudeFilter:
     def _correct(self, z, H, Rm, Si):
         K = self.P @ H.T @ Si
         dx = K @ z
-        IKH = np.eye(7) - K @ H
+        IKH = np.eye(8) - K @ H
         self.P = IKH @ self.P @ IKH.T + K @ Rm @ K.T
         self.q = qnorm(qmul(self.q, qexp(dx[0:3])))
         self.bg = self.bg + dx[3:6]
         self.s += dx[6]
+        self.e += dx[7]
+        self.e_var = self.P[7, 7]
 
     def _gravity(self, res, fp):
         if abs(np.linalg.norm(res + fp) - G0) > self.p.acc_gate:
             return
-        H = np.zeros((3, 7))
+        H = np.zeros((3, 8))
         H[:, 0:3] = skew(fp)
         Rm = np.eye(3) * self.p.acc_sigma ** 2
         _, _, Si = self._update(res, H, Rm)
@@ -207,9 +251,15 @@ class AttitudeFilter:
         R = qmat(self.q)
         u = R @ self.b
         if self.state == "tilt":
-            self.q = qmul(q_from_euler(0.0, 0.0, azimuth(u_meas) - azimuth(u)), self.q)
+            d = math.remainder(azimuth(u_meas) - azimuth(u), 2 * math.pi)
+            self.acq = [(t, x) for t, x in self.acq if self.t - t <= p.acq_window] + [(self.t, d)]
+            ds = [x for _, x in self.acq[-p.acq_n:]]
+            if len(ds) < p.acq_n or max(abs(math.remainder(x - d, 2 * math.pi)) for x in ds) > p.acq_agree:
+                return FixResult(False, reason="acquire")
+            self.q = qmul(q_from_euler(0.0, 0.0, d), self.q)
             self._set_yaw_var(max(sa, p.fix_sigma_floor) ** 2 + p.fix_sigma_floor ** 2)
             self.state = "heading"
+            self.acq = []
             gate = False
             R = qmat(self.q)
             u = R @ self.b
@@ -218,10 +268,11 @@ class AttitudeFilter:
         e2 = np.cross(u, e1)
         E = np.vstack([e1, e2])
         z = E @ u_meas
-        H = np.zeros((2, 7))
+        H = np.zeros((2, 8))
         H[:, 0:3] = E @ (-R @ skew(self.b))
+        H[:, 7] = E @ (R @ self._db())
         cos_t = math.hypot(u[0], u[1])
-        Rm = np.diag([(max(sa, p.fix_sigma_floor) * cos_t) ** 2, max(st, p.fix_sigma_floor) ** 2])
+        Rm = np.diag([(max(sa, p.fix_sigma_floor) * cos_t) ** 2, max(st, p.fix_tilt_floor) ** 2])
         nis, _, Si = self._update(z, H, Rm)
         if gate and nis > p.fix_gate:
             return FixResult(False, nis, "gate")
@@ -244,10 +295,10 @@ class AttitudeFilter:
             if t < self.hist[0][0].t:
                 return FixResult(False, reason="stale")
             k = max(i for i, h in enumerate(self.hist) if h[0].t <= t)
-            saved = (self.q, self.bg, self.s, self.P, self.t, self.w, self.state, list(self.hist))
+            saved = (self.q, self.bg, self.s, self.e, self.P, self.t, self.w, self.state, list(self.hist))
             later = [h[0] for h in list(self.hist)[k + 1:]]
-            smp, q, bg, s, P = self.hist[k]
-            self.q, self.bg, self.s, self.P, self.t = q.copy(), bg.copy(), s, P.copy(), smp.t
+            smp, q, bg, s, e, P = self.hist[k]
+            self.q, self.bg, self.s, self.e, self.P, self.t = q.copy(), bg.copy(), s, e, P.copy(), smp.t
             for _ in later:
                 self.hist.pop()
             if later and t > self.t:
@@ -255,7 +306,8 @@ class AttitudeFilter:
                 self.t = t
             res = self._apply_fix(u_meas, sigma_az, sigma_tilt, gate)
             if not res.accepted:
-                (self.q, self.bg, self.s, self.P, self.t, self.w, self.state, h) = saved
+                (self.q, self.bg, self.s, self.e, self.P, self.t, self.w, self.state, h) = saved
+                self.e_var = self.P[7, 7]
                 self.hist = deque(h)
                 return res
             for smp in later:

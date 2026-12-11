@@ -37,25 +37,25 @@ class Decoder:
         self.buf = b""
 
     def feed(self, data: bytes) -> list:
-        self.buf += data
-        out = []
+        buf = self.buf + data
+        out, pos = [], 0                 # walk an index; slice the buffer once at the end
         while True:
-            i = self.buf.find(SYNC)
+            i = buf.find(SYNC, pos)
             if i < 0:
-                self.buf = self.buf[-1:]
+                self.buf = buf[-1:]
                 return out
-            if len(self.buf) < i + 4:
-                self.buf = self.buf[i:]
+            if len(buf) < i + 4:
+                self.buf = buf[i:]
                 return out
-            ftype, n = self.buf[i + 2], self.buf[i + 3]
+            ftype, n = buf[i + 2], buf[i + 3]
             end = i + 4 + n + 2
-            if len(self.buf) < end:
-                self.buf = self.buf[i:]
+            if len(buf) < end:
+                self.buf = buf[i:]
                 return out
-            body = self.buf[i + 2:end - 2]
-            ok = struct.unpack("<H", self.buf[end - 2:end])[0] == crc16(body)
+            body = buf[i + 2:end - 2]
+            ok = struct.unpack("<H", buf[end - 2:end])[0] == crc16(body)
             if ok and ftype in FMT and struct.calcsize(FMT[ftype]) == n:
                 out.append((ftype, struct.unpack(FMT[ftype], body[2:])))
-                self.buf = self.buf[end:]
+                pos = end
             else:
-                self.buf = self.buf[i + 1:]
+                pos = i + 1

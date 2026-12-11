@@ -15,19 +15,25 @@ from tests import fusion_sim as fs
 BB = baseline_body("starboard")
 
 
-def run(seconds, mot, imu_kw=None, fix_until=None, late=0.0, sigma=0.2, error=None):
+def run(seconds, mot, imu_kw=None, fix_until=None, late=0.0, sigma=0.2, error=None, b_fix=BB, gap=None, hook=None):
     """Drive a filter with simulated IMU samples and 1 Hz fixes (from t = 2 s). error(t) -> false-fix
-    azimuth error in degrees. Returns (filter, true (roll, pitch, heading) at the end, fix results)."""
+    azimuth error in degrees. b_fix: the true body baseline (a crooked mount). gap: (t0, t1) with no IMU samples.
+    hook: (t, fn) calls fn(filter) once at time t. Returns (filter, true (roll, pitch, heading) at the end, results)."""
     t, R = fs.motion(seconds, **mot)
     f = AttitudeFilter(BB)
     pending, results, nxt = [], [], 2.0
     for k, smp in enumerate(fs.imu(t, R, **(imu_kw or {}))):
+        if gap and gap[0] <= t[k] < gap[1]:
+            continue
         f.step(smp)
+        if hook and t[k] >= hook[0]:
+            hook[1](f)
+            hook = None
         if t[k] >= nxt - 1e-9:
             nxt += 1.0
             if fix_until is None or t[k] <= fix_until:
                 e = error(t[k]) if error else 0.0
-                pending.append((t[k] + late, fs.tow_ms(t[k]), fs.fix(R[k], BB, sigma, seed=k, error_deg=e)))
+                pending.append((t[k] + late, fs.tow_ms(t[k]), fs.fix(R[k], b_fix, sigma, seed=k, error_deg=e)))
         while pending and pending[0][0] <= t[k]:
             _, tow, b = pending.pop(0)
             results.append((t[k], f.update_fix(tow, b, math.radians(sigma), math.radians(sigma))))
@@ -52,7 +58,9 @@ BIASED = dict(bias_dps=(0.8, -0.5, 0.6), scale_z=0.01)
 
 def test_learns_gyro_bias_and_coasts():
     f, truth, res = run(240, MOVING, BIASED, fix_until=180)
-    assert all(r.accepted for _, r in res)
+    k = next(i for i, (_, r) in enumerate(res) if r.accepted)
+    assert 2 <= k <= 8 and all(r.reason == "acquire" for _, r in res[:k])   # agreeing fixes to start ...
+    assert all(r.accepted for _, r in res[k:])                              # ... then every one
     assert math.degrees(f.bg[2]) == pytest.approx(0.6, abs=0.05)
     err = geo.angdiff(f.attitude_deg()[2], truth[2])          # after 60 s without fixes
     assert err < 1.0 and err < 3 * f.sigma_heading_deg()
@@ -61,7 +69,7 @@ def test_learns_gyro_bias_and_coasts():
 def test_late_fixes_give_the_on_time_answer():
     f1, _, _ = run(120, MOVING, BIASED)
     f2, _, res = run(120, MOVING, BIASED, late=0.6)
-    assert all(r.accepted for _, r in res)
+    assert all(r.accepted for _, r in res[8:])
     assert geo.angdiff(f1.attitude_deg()[2], f2.attitude_deg()[2]) < 0.05
 
 
@@ -72,17 +80,43 @@ def test_false_fix_is_rejected_and_ignored():
     assert geo.angdiff(f.attitude_deg()[2], truth[2]) < 0.5
 
 
-def test_reset_heading_takes_the_next_fix():
-    f, truth, _ = run(20, MOVING)
+def test_reset_heading_widens_the_heading_and_recovers_from_a_wrong_turn():
+    f, _, _ = run(20, MOVING)
     f.reset_heading()
-    assert f.state == "tilt"
-    t, R = fs.motion(20.5, **MOVING)
-    for k in range(len(t)):
-        if t[k] > 20.0:
-            f.step(fs.imu(t[k - 1:k + 1], R[k - 1:k + 1])[1])
-    r = f.update_fix(fs.tow_ms(t[-1]), fs.fix(R[-1], BB, error_deg=40.0), math.radians(0.2), math.radians(0.2))
-    assert r.accepted and f.state == "heading"
-    assert geo.angdiff(f.attitude_deg()[2], (math.degrees(euler(R[-1])[2]) + 40.0) % 360) < 0.5
+    assert f.state == "heading" and f.sigma_heading_deg() == pytest.approx(15.0)
+    # acquired 25 deg wrong (a consistent false run), then the window check resets at 30 s
+    f, truth, res = run(90, MOVING, error=lambda t: 25.0 if t < 30 else 0.0, hook=(30.5, lambda f: f.reset_heading()))
+    assert all(r.accepted for t, r in res if t > 32)
+    assert geo.angdiff(f.attitude_deg()[2], truth[2]) < 0.5
+
+
+def test_acquisition_needs_agreeing_fixes():
+    f, truth, res = run(30, MOVING, error=lambda t: 60.0 if t < 3 else 0.0)   # first fix false
+    assert not res[0][1].accepted and res[0][1].reason == "acquire"
+    assert f.state == "heading" and geo.angdiff(f.attitude_deg()[2], truth[2]) < 0.5
+    f, _, res = run(30, MOVING, error=lambda t: 60.0 * (int(t) % 2))         # never three in agreement
+    assert f.state == "tilt" and not any(r.accepted for _, r in res)
+
+
+def test_learns_a_crooked_mount():
+    crooked = np.array([0.0, math.cos(math.radians(9.0)), math.sin(math.radians(9.0))])
+    f, truth, res = run(180, MOVING, b_fix=crooked)
+    assert sum(not r.accepted for _, r in res[5:]) <= 2
+    assert math.degrees(f.e) == pytest.approx(9.0, abs=1.0)
+    roll, pitch, heading = f.attitude_deg()
+    assert geo.angdiff(heading, truth[2]) < 0.5 and abs(roll - truth[0]) < 1.0
+
+
+def test_short_imu_gap_keeps_the_heading():
+    f, truth, _ = run(45, MOVING, BIASED, gap=(40.0, 41.5), fix_until=39.5)   # no fix after the gap
+    err = geo.angdiff(f.attitude_deg()[2], truth[2])          # turning 3 deg/s: 4.5 deg went unseen ...
+    assert f.state == "heading" and err < 3 * f.sigma_heading_deg()           # ... and sigma says so
+    assert math.degrees(f.bg[2]) == pytest.approx(0.6, abs=0.1)                # the learned bias survives
+    f, truth, res = run(60, MOVING, BIASED, gap=(40.0, 41.5))
+    assert all(r.accepted for t, r in res if t > 42.5)        # fixes after the gap are taken and correct it
+    assert geo.angdiff(f.attitude_deg()[2], truth[2]) < 0.5
+    f, truth, _ = run(60, MOVING, gap=(40.0, 47.0))              # too long: start again ...
+    assert f.state == "heading" and geo.angdiff(f.attitude_deg()[2], truth[2]) < 0.5   # ... and re-acquire
 
 
 def test_fix_too_old_or_without_imu():

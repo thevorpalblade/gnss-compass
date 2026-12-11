@@ -45,5 +45,5 @@ def test_false_fix_does_not_reach_the_fused_heading():
     false = [s for s in seen if geo.angdiff(s[1], 23.0) < 5.0]
     true = [s for s in seen if geo.angdiff(s[1], 351.0) < 5.0]
     assert len(false) >= 20 and not any(a for *_, a in false)          # 17:19:20 UTC onwards
-    assert len(true) >= 80 and all(a for *_, a in true)
+    assert len(true) >= 80 and all(a for *_, a in true[2:])          # the first two wait for agreement
     assert fu.counts["resets"] == 0

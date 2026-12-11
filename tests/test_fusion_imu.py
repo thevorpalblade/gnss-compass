@@ -40,3 +40,13 @@ def test_temperature_slope():
     rate = 0.4 + 0.02 * (temp - 15.0) + np.random.default_rng(1).normal(0, 0.03, len(t))
     assert allan.temperature_slope(t, rate, temp) == pytest.approx(0.02, rel=0.05)
     assert allan.temperature_slope(t, rate, np.full(len(t), 15.0)) is None
+
+
+def test_decoder_is_linear_on_a_large_buffer():
+    import time
+    from compass.imu import frames
+    one = frames.encode(frames.INERTIAL, 1, 0, 1, 2, 3, 4, 5, 6)
+    data = one * 200000                                          # about 5 MB, as a whole recording file
+    t = time.time()
+    out = frames.Decoder().feed(data)
+    assert len(out) == 200000 and time.time() - t < 10.0

@@ -9,7 +9,8 @@ from compass.config import Config
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
-DATASETS = sorted(p.parent for p in DATA.rglob("meta.json") if (p.parent / "rover.rtcm3").exists())
+DATASETS = sorted(p.parent for p in DATA.rglob("meta.json") if (p.parent / "rover.rtcm3").exists()
+                  and "segments" not in (json.loads(p.read_text()).get("truth") or {}))   # one fixed heading
 OUT12 = DATA / "outdoor/2026-12-09_static-north_12min"
 
 

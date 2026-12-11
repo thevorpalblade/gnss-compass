@@ -160,3 +160,38 @@ double difference, flag `count`; `tools/solve.py` live on the relay saw the same
   chunks drift the two streams more than the Pairer's 5 s apart and lose a quarter of the epochs.
 - **Not verified yet:** `navigation.headingTrue` and truth lines live (needs the Q50 antennas outdoors; the
   end-to-end test covers both on the outdoor recording), and the install on the Pi itself.
+
+## Gyro noise and the first outdoor run with the IMU (2026-12-11)
+
+**Gyro (LSM6DSO in the relay), 1.37 h still indoors at 13.9–14.5 °C** (`tools/allan.py`):
+
+| axis | offset °/s | noise °/s/√Hz | bias instability °/h | temperature slope °/s/°C |
+|---|---|---|---|---|
+| x | −0.838 | 0.0032 | 3.7 | 0.022 |
+| y | −0.454 | 0.0031 | 2.1 | 0.013 |
+| z | 0.445 | 0.0025 | 4.4 | −0.018 |
+
+The offsets are driven by temperature far more than by random drift: 10 °C moves z by about 0.18 °/s. The filter's
+bias random walk is therefore sized for temperature (0.0014 °/s/√s, up to 10 °C/h over ~10 min), not for the
+instability; gyro noise is set at twice the measured value (0.0064 °/s/√Hz).
+
+**Snow bank, 2 h, small patch antennas** (dataset `outdoor/2026-12-11_snowbank-imu_2h`, local only). The relay box
+was taped to the rod at an odd angle (`orient x=stbd y=up`, board pitched 34–40° around the rod).
+- The solver tracked 33% of epochs. True direction 49.5°, then 54.8° after the rod was knocked at 24 min: the
+  gyro integrates +5.8° about vertical across the knock, the GNSS steps +5.3°. False TRACK runs at 105°, 183°,
+  235° and 85–89° (93 min on, no rotation on the gyro).
+- The first fusion version failed three ways, all fixed:
+  1. It assumed the baseline lies exactly along the IMU's axis. Here it was tilted about 9° (crooked tape, one
+     antenna lower), so gravity and GNSS disagreed on roll and the gate refused correct fixes (tilt innovation
+     9.7° median, azimuth 0.7°); the filter coasted to σ 19° and window resets fired on good fixes. Now an 8th
+     state learns the mount elevation (10° then 5.5° after the knock); GNSS tilt floor 2°.
+  2. Every return to "tilt" (window reset, IMU gap > 0.5 s: one of 0.73 s happened) took the next fix unchecked,
+     so a false fix could set the heading (the live run ended at 161°, truth about 320°). Now gaps up to 5 s are
+     bridged, a reset widens the heading to 15° instead of discarding it, and a heading is only taken from scratch
+     after three fixes agree within 3° through the gyro.
+  3. Temperature drift of the gyro offset while coasting: covered by the noise values above; σ grows honestly.
+- Replayed after the fixes: 2127 of 2290 fixes accepted (was 1767), 151 refused (the false runs among them),
+  0 resets (was 7); whenever the heading would be published (σ ≤ 2°) its error against the truth segments has
+  median 0.53°, 95th percentile 2.0°, maximum 3.7°.
+- The IMU frame decoder was quadratic on large inputs (over 10 min for this 28 MB file in one call); it now walks
+  an index (17 s).

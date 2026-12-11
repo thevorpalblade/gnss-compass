@@ -42,16 +42,15 @@ def test_fused_heading_replaces_per_fix_heading(tmp_path):
     svc, sent = make(tmp_path)
     t, R = fs.motion(12, yaw0=100.0, heel_deg=15.0, pitch_deg=4.0)
     S = fs.imu(t, R, noise=math.radians(0.003))
-    k = len(t) - 1
     svc.fusion.feed_imu(frames_for(S))
-    b = fs.fix(R[k - 30], BB, sigma_deg=0.0)
-    sol = Solution(fs.tow_ms(t[k - 30]), "TRACK", 0.0, 0.0, 0.2, 0.3, list(b), 0.0)
-    svc.solver.step = lambda base, rover, aid=None: sol
-    svc.on_epoch(None, None)                     # the fix initialises the fused heading ...
-    assert headings(sent) == []                  # ... so the per-fix heading is not published
-    svc.publish_fused()
+    for k in (len(t) - 320, len(t) - 215, len(t) - 110):      # three agreeing fixes, a second apart
+        sol = Solution(fs.tow_ms(t[k]), "TRACK", 100.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, sigma_deg=0.0)), 0.0)
+        svc.solver.step = lambda base, rover, aid=None, s=sol: s
+        svc.on_epoch(None, None)
+    assert len(headings(sent)) == 2              # per-fix while acquiring; the third sets the fused heading ...
+    svc.publish_fused()                          # ... which then replaces it
     h = headings(sent)
-    assert len(h) == 1 and abs((h[0] - 100.0 + 180) % 360 - 180) < 0.3
+    assert len(h) == 3 and abs((h[2] - 100.0 + 180) % 360 - 180) < 0.3
     assert "fusion heading" in svc.status_text()
 
 
@@ -80,16 +79,16 @@ def test_a_fix_the_gyro_rejected_is_never_published(tmp_path):
     svc, sent = make(tmp_path, coast_out_sigma_deg=0.01)    # never a fused heading: per-fix fallback only
     t, R = fs.motion(12, yaw0=100.0)
     svc.fusion.feed_imu(frames_for(fs.imu(t, R, noise=math.radians(0.003))))
-    k = len(t) - 30
-    good = Solution(fs.tow_ms(t[k]), "TRACK", 100.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, 0.0)), 0.0)
-    false = Solution(fs.tow_ms(t[k + 10]), "TRACK", 130.0, 0.0, 0.2, 0.3,
-                     list(fs.fix(R[k + 10], BB, 0.0, error_deg=30.0)), 0.0)
+    good = [Solution(fs.tow_ms(t[k]), "TRACK", 100.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, 0.0)), 0.0)
+            for k in (len(t) - 420, len(t) - 315, len(t) - 210)]
+    k = len(t) - 105
+    false = Solution(fs.tow_ms(t[k]), "TRACK", 130.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, 0.0, error_deg=30.0)), 0.0)
     svc.var.deg = 7.9                                       # truth lines need a variation
     truths = []
     svc.truth.send = truths.append
-    for sol in (good, false):
+    for sol in (*good, false):
         svc.solver.step = lambda base, rover, aid=None, s=sol: s
         svc.on_epoch(None, None)
     assert svc.fusion.counts["gated"] == 1
-    assert [round(h) for h in headings(sent)] == [100]
-    assert len(truths) == 1                                 # nor does it train the relay's compass
+    assert [round(h) for h in headings(sent)] == [100, 100, 100]
+    assert len(truths) == 3                                 # nor does it train the relay's compass
