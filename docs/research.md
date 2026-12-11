@@ -172,8 +172,21 @@ Local copies in `papers/` (gitignored) unless noted.
 - Gyro-aided vector tracking of inter-antenna phase differences inside the receiver; simulation only. Needs
   access to the tracking loops, which the LC29H doesn't give.
 
-### Still to read
-- Eling, Zeimetz & Kuhlmann 2015, GPS Solutions, "Development of an instantaneous GNSS/MEMS attitude
-  determination system": MEMS-aided AFM, over 99% success (per Gao's review). Springer, paywalled.
-- "Research on Low-Cost Attitude Estimation for MINS/Dual-Antenna GNSS Integrated Navigation Method",
-  Sensors 2019 (PMC6630792): PMC blocked the automated fetch.
+### Eling, Zeimetz & Kuhlmann 2013, GPS Solutions 17:129–138 (doi 10.1007/s10291-012-0266-8): MEMS-aided AFM
+The closest match to our solver: ambiguity function method, aided by a MEMS gyro.
+- EKF state `[yaw, pitch, roll, gyro bias x/y/z]` (6). The gyro rates drive the prediction directly (no motion
+  model); the GNSS attitudes are the measurements; the biases are calibrated on the fly.
+- The predicted attitude **limits the AFM search** to a window around it: 100–1,000 candidates instead of
+  about 60,000. A deliberate 10° window (about 250 candidates) took under 50 ms per epoch on a 2.1 GHz laptop.
+  The window improves reliability as well as speed: false peaks outside it never compete.
+- Every candidate within 90% of the best AFM value goes on a short list, decided by residuals, the
+  least-squares variance and the baseline-length error. A condition-number check flags ill-conditioned fixes.
+- Accelerometers give pitch and roll to limit the search at first start, which is usually static.
+- Results: agriculture, 14,656 epochs, AR success 99.97–99.98%, yaw std 0.052° (GNSS) → 0.033° (EKF);
+  urban Bonn, success above 99%, yaw empirical std 0.03–0.1°. Xsens MTi (ARW 3°/√h): up to 1.7° yaw drift
+  in a static test, against 1.2° expected from the ARW alone.
+
+### Wang, Liu, Su & Li 2019, Micromachines 10(6):362 (doi 10.3390/mi10060362): loosely coupled full INS
+- Conventional loosely coupled MEMS-INS EKF; measurements are GNSS position, velocity, and heading/pitch from a
+  dual-antenna receiver (its built-in heading). Yaw 0.2° RMS, pitch 0.3° RMS against SPAN-CPT, on ARM+FPGA.
+- Nothing new for us beyond confirming that loose coupling reaches about 0.2° yaw.
