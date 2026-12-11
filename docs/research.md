@@ -132,13 +132,14 @@ Local copies in `papers/` (gitignored) unless noted.
 - One EKF, state `[φ (misalignment), b_g (gyro bias, 1st-order Gauss-Markov), DD ambiguities]`; single-epoch
   ambiguities (infinite process noise). DD code + phase as measurements; MEMS-predicted attitude is the
   linearisation point, giving much better float solutions; MLAMBDA search.
-- **MAQC** (the bigger win): predict each DD range from the MEMS attitude; reject DDs whose residual exceeds
+- **MAQC** (the smaller step: most of the gain is from TC, yaw 3.17 → 0.32; MAQC takes it to 0.20): predict each DD range from the MEMS attitude; reject DDs whose residual exceeds
   `3·sqrt(σ²_obs + σ²_mems)` before the search; if the ratio test fails, drop the largest fixed residual and
   retry (about 3 times). It needs a time limit after an outage, because the covariance stops matching reality.
-- Hardware: 1.12 m and 0.99 m baselines, Mosaic-X5 at 1 Hz, GPS L1 + BDS B1, ADIS16460 (bias stability
+- Hardware: **two baselines (three antennas)**, 1.12 m and 0.99 m, Mosaic-X5 at 1 Hz, GPS L1 + BDS B1, ADIS16460 (bias stability
   8 °/h, raw biases about (300, 90, 1000) °/h).
 - Urban (Table 3, RMS deg; GNSS / TC / TC-QC): yaw 3.17 / 0.32 / 0.20, pitch 3.34 / 0.46 / 0.44, roll
-  6.77 / 0.54 / 0.50; AR success 67% / 93% / 97.8%. Open sky: AR 97% / 95% / 100%, yaw 0.25 → 0.12.
+  6.77 / 0.54 / 0.50; AR success 67% / 93% / 97.8%. Open sky (Table 2, fixed epochs): yaw 0.13 → 0.12, pitch
+  0.25 → 0.17, roll 0.29 → 0.21; AR 97% / 95% / 100%. "Success" means ratio > 3, not checked against truth.
 - 2 min outage: about 0.8° predicted (residual bias 24 °/h); 2° at 1 m baseline = 4 cm < λ/2, so half-cycle
   slips stay detectable for about 2 min.
 
@@ -149,6 +150,8 @@ Local copies in `papers/` (gitignored) unless noted.
 - FDE for GNSS attitude, thresholds tuned against a reference IMU: PDOP of fixed satellites > 7,
   baseline-length error > 0.06 m (heading), heading σ > 4°, plus a chi-square innovation test. All outliers
   were rejected; heading 0.2° in a challenged environment, 1.12 m baseline, Xsens MTi-G-710.
+- "All outliers rejected" is the abstract's claim, with outliers defined as > 1°; errors up to about 4° remain
+  (§V-B), and §IV-B concedes the tests cannot detect all outliers.
 - 300 s outage: average accumulated error 2.37° heading, 0.88° pitch, 1.40° roll.
 
 ### Yoder & Humphreys 2022, arXiv:2201.11776: tightly coupled UKF, consumer IMU
@@ -161,6 +164,9 @@ Local copies in `papers/` (gitignored) unless noted.
   EKF = UKF. So an EKF is fine for us while the filter is converged.
 - **False-fix detection is critical**: a windowed carrier-phase NIS (10 epochs) triggers a soft reset to a
   parallel float-only filter. Without it P_f was 10–24% instead of 0.3–0.4%.
+- It is a CDGNSS *positioning* filter against a base station. Its consumer-IMU gains lean on non-holonomic
+  (car) constraints, which don't hold for a boat (Table V, config 3). The IMU was calibrated offline.
+  False-fix threshold P̄f,Ψ = 10⁻¹⁵; re-seed rules in Table I.
 - Results: fix availability 77% unaided → 96.6% consumer IMU → 97.5% industrial; attitude RMS with the
   consumer IMU about 0.26–0.6° (yaw 0.26°). Urban driving, 1.07 m baseline, 5 Hz GNSS.
 
@@ -173,18 +179,20 @@ Local copies in `papers/` (gitignored) unless noted.
   access to the tracking loops, which the LC29H doesn't give.
 
 ### Eling, Zeimetz & Kuhlmann 2013, GPS Solutions 17:129–138 (doi 10.1007/s10291-012-0266-8): MEMS-aided AFM
-The closest match to our solver: ambiguity function method, aided by a MEMS gyro.
+The closest match to our solver: ambiguity function method, aided by a MEMS gyro. But: **two baselines**
+(2.5 m and 1.3 m), GPS L1/L2 at 10 Hz, so it measures all three angles; we have one baseline at 1 Hz.
 - EKF state `[yaw, pitch, roll, gyro bias x/y/z]` (6). The gyro rates drive the prediction directly (no motion
   model); the GNSS attitudes are the measurements; the biases are calibrated on the fly.
 - The predicted attitude **limits the AFM search** to a window around it: 100–1,000 candidates instead of
-  about 60,000. A deliberate 10° window (about 250 candidates) took under 50 ms per epoch on a 2.1 GHz laptop.
+  about 60,000 (Wang 2007's figure for a 2 m baseline, quoted by Eling). A deliberate 10° window (about 250 candidates) took under 50 ms per epoch on a 2.1 GHz laptop.
   The window improves reliability as well as speed: false peaks outside it never compete.
 - Every candidate within 90% of the best AFM value goes on a short list, decided by residuals, the
   least-squares variance and the baseline-length error. A condition-number check flags ill-conditioned fixes.
 - Accelerometers give pitch and roll to limit the search at first start, which is usually static.
 - Results: agriculture, 14,656 epochs, AR success 99.97–99.98%, yaw std 0.052° (GNSS) → 0.033° (EKF);
   urban Bonn, success above 99%, yaw empirical std 0.03–0.1°. Xsens MTi (ARW 3°/√h): up to 1.7° yaw drift
-  in a static test, against 1.2° expected from the ARW alone.
+  over 10 min in field experiments, against 1.2° expected from the ARW alone. Urban caveat (Table 3): 26% GNSS
+  outliers, 12% EKF outliers, and pitch/roll errors above 2° during gaps.
 
 ### Wang, Liu, Su & Li 2019, Micromachines 10(6):362 (doi 10.3390/mi10060362): loosely coupled full INS
 - Conventional loosely coupled MEMS-INS EKF; measurements are GNSS position, velocity, and heading/pitch from a
