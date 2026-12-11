@@ -92,3 +92,19 @@ def test_a_fix_the_gyro_rejected_is_never_published(tmp_path):
     assert svc.fusion.counts["gated"] == 1
     assert [round(h) for h in headings(sent)] == [100, 100, 100]
     assert len(truths) == 3                                 # nor does it train the relay's compass
+
+
+def test_an_unconfirmed_fix_is_never_published_or_sent_as_truth(tmp_path):
+    svc, sent = make(tmp_path, coast_out_sigma_deg=0.01)    # never a fused heading: per-fix fallback only
+    t, R = fs.motion(12, yaw0=100.0)
+    svc.fusion.feed_imu(frames_for(fs.imu(t, R, noise=math.radians(0.003))))
+    k = len(t) - 105
+    aided = Solution(fs.tow_ms(t[k]), "TRACK", 100.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, 0.0)), 0.0,
+                     flags=["fixed", "unconfirmed"])
+    svc.var.deg = 7.9
+    truths = []
+    svc.truth.send = truths.append
+    svc.solver.step = lambda base, rover, aid=None, s=aided: s
+    svc.on_epoch(None, None)
+    assert headings(sent) == [] and truths == []
+    assert svc.fusion.counts["unconfirmed"] == 1 and svc.fusion.counts["fixes"] == 0

@@ -68,6 +68,8 @@ class Service:
         sol = self.solver.step(base, rover, aid=self.fusion.aid if self.fusion is not None else None)
         fr = self.fusion.on_solution(sol) if self.fusion is not None else None
         gated = fr is not None and not fr.accepted and fr.reason == "gate"     # disagrees with the gyro
+        # an aided fix the unaided search has not confirmed yet: made with the gyro's own prediction
+        held = gated or "unconfirmed" in sol.flags
         prev = self.last.state if self.last is not None else None
         self.last = sol
         self.recent.append(sol.state)
@@ -76,10 +78,10 @@ class Service:
         if self.var.update(self.solver.llh, datetime.datetime.now(datetime.timezone.utc)):
             log.info("magnetic variation %.2f deg", self.var.deg)
             self.sk.broadcast(signalk.magnetic_variation(self.var.deg))
-        if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None and not gated:
+        if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None and not held:
             self.sk.broadcast(signalk.heading_true(sol.heading_deg))      # no fused heading: as before
         line = truth.truth_line(sol, self.var.deg, self.cfg.truth_max_sigma_deg)
-        if line is not None and not gated:
+        if line is not None and not held:
             self.truth.send(line)
         self.rec.solution(sol)
 

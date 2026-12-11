@@ -102,3 +102,58 @@ def test_slip_check_catches_a_half_cycle_slip():
 def test_slip_check_ignores_a_wrong_prediction():
     res = tracking(None, prediction(az=150.0))
     assert res.ok and res.aid_mismatch and not res.slipped
+
+
+# -- the solver with the aid -----------------------------------------------------------------------
+def run_solver(fu, t, R, S, k0, sky, noise, cfg=Config(rover_side="starboard"), use_aid=True, seconds=None):
+    sv = Solver(cfg)
+    sols, nxt = [], t[k0]
+    for k in range(k0, len(t) if seconds is None else k0 + int(seconds * fs.RATE)):
+        fu.filter.step(S[k])
+        if t[k] >= nxt - 1e-9:
+            nxt += 1.0
+            base, rover, geom = fs.epochs(R[k], BB, t[k], sky, noise_cyc=noise, seed=k)
+            sol = sv.step(base, rover, geom, aid=fu.aid if use_aid else None)
+            fu.on_solution(sol)
+            sols.append(sol)
+    return sols
+
+
+WEAK = dict(sky=synth.sky(2, seed=3), noise=0.03)      # two satellites per system: unaided never acquires
+
+
+def test_weak_sky_is_acquired_only_with_the_aid_and_never_fed_back():
+    fu, t, R, S, k0 = headed_fusion()
+    assert not any(s.state == "TRACK" for s in run_solver(fu, t, R, S, k0, use_aid=False, **WEAK))
+    fu, t, R, S, k0 = headed_fusion()
+    before = fu.counts["fixes"]
+    sols = run_solver(fu, t, R, S, k0, **WEAK)
+    fixed = [s for s in sols if "fixed" in s.flags]
+    assert fixed and "unconfirmed" in fixed[0].flags
+    assert geo.angdiff(fixed[0].heading_deg, YAW0) < 2.0
+    assert fu.counts["unconfirmed"] >= 1
+    assert fu.counts["fixes"] == before                 # unconfirmed fixes never reach the filter
+
+
+def test_unconfirmed_track_times_out():
+    fu, t, R, S, k0 = headed_fusion()
+    sols = run_solver(fu, t, R, S, k0, cfg=Config(rover_side="starboard", aid_confirm_s=0.5), **WEAK)
+    assert any("unconfirmed-timeout" in s.flags for s in sols)
+
+
+def test_wrong_prior_is_recovered_by_the_unaided_search():
+    fu, t, R, S, k0 = headed_fusion(error_deg=20.0)
+    assert geo.angdiff(fu.filter.baseline_azimuth_deg(), 140.0) < 1.0
+    sols = run_solver(fu, t, R, S, k0, synth.sky(6, seed=1), 0.01, seconds=30)
+    assert any("aid-disagree" in s.flags for s in sols)
+    assert fu.counts["aid_resets"] >= 1
+    assert geo.angdiff(fu.filter.baseline_azimuth_deg(), 120.0) < 2.0
+
+
+def test_no_aid_means_no_change():
+    fu, t, R, S, k0 = headed_fusion()
+    sky = synth.sky(6, seed=1)
+    a = run_solver(fu, t, R, S, k0, sky, 0.01, use_aid=False, seconds=15)
+    fu, t, R, S, k0 = headed_fusion()
+    b = run_solver(Fusion("starboard"), t, R, S, k0, sky, 0.01, seconds=15)     # no heading: no prediction
+    assert [(s.state, s.heading_deg, s.flags) for s in a] == [(s.state, s.heading_deg, s.flags) for s in b]
