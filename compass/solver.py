@@ -107,8 +107,7 @@ class Solver:
                 out.append((d, s))
                 continue
             B = aid.rotate(d.tow_ms, t, self.grid.B)
-            if B is not None:
-                out.append((d, surface_b(d, B)))
+            out.append((d, s) if B is None else (d, surface_b(d, B)))   # no rotation yet: as unaided
         return out
 
     def _agreeing(self, t, aid) -> bool:

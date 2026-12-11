@@ -13,20 +13,20 @@ from tests import fusion_sim as fs, synth
 BB = baseline_body("starboard")
 
 
-def acquire(use_aid, turn_dps, roll_amp, params=Params()):
+def acquire(use_aid, turn_dps, roll_amp, params=Params(), n_sys=3, noise_cyc=0.03):
     """10 s still (so the filter learns the gyro offsets), then 30 s of motion with 1 Hz epochs.
     Returns the solver states as letters and the first TRACK solution with the true heading."""
     t, R = fs.motion(40, yaw0=30.0, turn_dps=turn_dps, roll_amp=roll_amp, pitch_amp=3.0, start_s=10.0)
     f = AttitudeFilter(BB, params)
     aid = StackAid(f)
-    sky = synth.sky(3, seed=3)
+    sky = synth.sky(n_sys, seed=3)
     sv = Solver(Config(rover_side="starboard"))
     states, first, nxt = "", None, 10.0
     for k, smp in enumerate(fs.imu(t, R, bias_dps=(0.3, -0.2, 0.4), noise=math.radians(0.01))):
         f.step(smp)
         if t[k] >= nxt - 1e-9:
             nxt += 1.0
-            base, rover, geom = fs.epochs(R[k], BB, t[k], sky, noise_cyc=0.03, seed=k)
+            base, rover, geom = fs.epochs(R[k], BB, t[k], sky, noise_cyc=noise_cyc, seed=k)
             sol = sv.step(base, rover, geom, aid=aid if use_aid else None)
             states += sol.state[0]
             if sol.state == "TRACK" and first is None:
@@ -67,3 +67,9 @@ def test_rotation_follows_the_turn():
     b0 = aid.rotate(fs.tow_ms(t[k0]), fs.tow_ms(t[k1]), b1[None, :])[0]
     want = fs.ned_to_enu(R[k0] @ BB)
     assert math.degrees(math.acos(min(1.0, float(b0 @ want)))) < 0.3     # 30 deg of turn undone
+
+
+def test_aid_that_cannot_rotate_yet_stacks_like_the_unaided_solver():
+    never_ready = Params(still_max=0.0)                    # gyro bias stays unknown: rotate() gives None
+    noisy = dict(noise_cyc=0.05)                           # noisy enough that stacking decides acquisition
+    assert acquire(True, 0.0, 0.0, never_ready, **noisy)[0] == acquire(False, 0.0, 0.0, **noisy)[0]

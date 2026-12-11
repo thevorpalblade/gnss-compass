@@ -66,8 +66,8 @@ class Service:
 
     def on_epoch(self, base, rover):
         sol = self.solver.step(base, rover, aid=self.fusion.aid if self.fusion is not None else None)
-        if self.fusion is not None:
-            self.fusion.on_solution(sol)
+        fr = self.fusion.on_solution(sol) if self.fusion is not None else None
+        gated = fr is not None and not fr.accepted and fr.reason == "gate"     # disagrees with the gyro
         prev = self.last.state if self.last is not None else None
         self.last = sol
         self.recent.append(sol.state)
@@ -76,7 +76,7 @@ class Service:
         if self.var.update(self.solver.llh, datetime.datetime.now(datetime.timezone.utc)):
             log.info("magnetic variation %.2f deg", self.var.deg)
             self.sk.broadcast(signalk.magnetic_variation(self.var.deg))
-        if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None:
+        if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None and not gated:
             self.sk.broadcast(signalk.heading_true(sol.heading_deg))      # no fused heading: as before
         line = truth.truth_line(sol, self.var.deg, self.cfg.truth_max_sigma_deg)
         if line is not None:

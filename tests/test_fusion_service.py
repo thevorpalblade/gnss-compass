@@ -74,3 +74,18 @@ def test_rmc_speed():
     assert abs(nmea.rmc_speed_mps(rmc) - 10.0 * 1852 / 3600) < 1e-9
     assert nmea.rmc_speed_mps(rmc.replace(b",A,48", b",V,48")) is None
     assert nmea.rmc_speed_mps(b"$GNGGA,123519,4807.038,N*47\r\n") is None
+
+
+def test_a_fix_the_gyro_rejected_is_never_published(tmp_path):
+    svc, sent = make(tmp_path, coast_out_sigma_deg=0.01)    # never a fused heading: per-fix fallback only
+    t, R = fs.motion(12, yaw0=100.0)
+    svc.fusion.feed_imu(frames_for(fs.imu(t, R, noise=math.radians(0.003))))
+    k = len(t) - 30
+    good = Solution(fs.tow_ms(t[k]), "TRACK", 100.0, 0.0, 0.2, 0.3, list(fs.fix(R[k], BB, 0.0)), 0.0)
+    false = Solution(fs.tow_ms(t[k + 10]), "TRACK", 130.0, 0.0, 0.2, 0.3,
+                     list(fs.fix(R[k + 10], BB, 0.0, error_deg=30.0)), 0.0)
+    for sol in (good, false):
+        svc.solver.step = lambda base, rover, aid=None, s=sol: s
+        svc.on_epoch(None, None)
+    assert svc.fusion.counts["gated"] == 1
+    assert [round(h) for h in headings(sent)] == [100]
