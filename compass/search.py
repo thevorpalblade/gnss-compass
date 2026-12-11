@@ -24,9 +24,14 @@ class Grid:
 
 
 def surface(dd, grid) -> np.ndarray:
+    return surface_b(dd, grid.B)
+
+
+def surface_b(dd, B) -> np.ndarray:
+    """Mean squared fractional residual for each candidate baseline in B (n x 3, ENU)."""
     if len(dd) == 0:
-        return np.zeros(len(grid.B))
-    x = dd.phi[None, :] - grid.B @ (dd.u / dd.lam[:, None]).T
+        return np.zeros(len(B))
+    x = dd.phi[None, :] - B @ (dd.u / dd.lam[:, None]).T
     rem = x - np.round(x)
     return np.mean(rem ** 2, axis=1)
 

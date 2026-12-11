@@ -10,7 +10,7 @@ from compass.config import Config
 from compass.epochs import LockMonitor, form_dd
 from compass.orbits import EphStore, geometry
 from compass.rtcm import WEEK_MS
-from compass.search import Grid, search, surface
+from compass.search import Grid, search, surface, surface_b
 from compass.track import Tracker
 
 
@@ -82,7 +82,8 @@ class Solver:
         return Solution(t, state, h, r, sh, sr, [float(x) for x in fit.b],
                         float(fit.free_len - self.cfg.baseline_m), n_dd, list(systems), ratio, list(flags))
 
-    def step(self, base, rover, geom=None) -> Solution:
+    def step(self, base, rover, geom=None, aid=None) -> Solution:
+        """aid: optional compass.fusion.aid.StackAid; None keeps the unaided behaviour exactly."""
         t = base.tow_ms
         slipped = self.locks.update("base", base) | self.locks.update("rover", rover)
         if geom is None:
@@ -93,21 +94,51 @@ class Solver:
         dd = form_dd(base, rover, geom, self.cfg, slipped)
         if self.state in ("TRACK", "HOLD"):
             return self._track(dd, t)
-        return self._search(dd, t)
+        return self._search(dd, t, aid)
 
-    def _search(self, dd, t):
+    def _stacked(self, dd, t, aid):
+        """The stack, with older epochs' surfaces re-evaluated on gyro-rotated candidates."""
+        stack = list(self.stack)
+        if aid is None or len(stack) < 2:
+            return stack
+        out = []
+        for d, s in stack:
+            if d is dd:
+                out.append((d, s))
+                continue
+            B = aid.rotate(d.tow_ms, t, self.grid.B)
+            if B is not None:
+                out.append((d, surface_b(d, B)))
+        return out
+
+    def _agreeing(self, t, aid) -> bool:
+        c = self.cfg
+        if aid is not None:
+            b_now = self.agree[-1][1]
+            az = [geo.azimuth_deg(b_now)]
+            for tk, bk in self.agree[:-1]:
+                m = aid.rotate(tk, t, b_now[None, :])
+                if m is None:
+                    break
+                # the current fix carried back to tk, compared with the fix found at tk
+                az.append((geo.azimuth_deg(b_now) + geo.azimuth_deg(bk) - geo.azimuth_deg(m[0])) % 360.0)
+            else:
+                return geo.circ_spread(az) <= c.agree_deg
+        return geo.circ_spread([geo.azimuth_deg(b) for _, b in self.agree]) <= c.agree_deg
+
+    def _search(self, dd, t, aid=None):
         c = self.cfg
         if len(dd) == 0:
             self.agree.clear()
             return Solution(t, "SEARCH", flags=["no-dd"])
         self.stack.append((dd, surface(dd, self.grid)))
-        sr = search(list(self.stack), c, self.grid)
+        sr = search(self._stacked(dd, t, aid), c, self.grid)
         if not sr.accepted:
             self.agree.clear()
             return Solution(t, "SEARCH", n_dd=sr.n_dd, systems=sr.systems,
                             ratio=sr.ratio, flags=list(sr.reasons))
-        self.agree = (self.agree + [geo.azimuth_deg(sr.fit.b)])[-c.agree_n:]
-        if len(self.agree) == c.agree_n and geo.circ_spread(self.agree) <= c.agree_deg:
+        self.agree = (self.agree + [(t, sr.fit.b)])[-c.agree_n:]
+        if len(self.agree) == c.agree_n and self._agreeing(t, aid):
             self.tracker.init(dd, sr.N)
             self.tracker.b = sr.fit.b
             self.state, self.n_track = "TRACK", 0
