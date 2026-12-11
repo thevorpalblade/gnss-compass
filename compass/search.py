@@ -66,18 +66,33 @@ def _angle(a, b):
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
-def search(stack, cfg, grid) -> SearchResult:
+def window_mask(grid, window) -> np.ndarray:
+    """Candidates within (az, tilt, half-width az, half-width tilt), degrees."""
+    az, tl, ha, ht = window
+    da = np.abs((grid.az - az + 180.0) % 360.0 - 180.0) <= ha
+    return np.outer(da, np.abs(grid.tilt - tl) <= ht).ravel()
+
+
+def search(stack, cfg, grid, window=None) -> SearchResult:
+    """window: optional (az, tilt, half-width az, half-width tilt) in degrees; only candidates inside it
+    are considered, and the ratio test is among them."""
     dd = stack[-1][0]
     systems = sorted(set(dd.sys))
     if len(dd) < cfg.min_dd:
         return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["count"])
     surfs = [s for _, s in stack]
+    if window is not None:
+        m = window_mask(grid, window)
+        surfs = [np.where(m, s, np.inf) for s in surfs]
     if len(surfs) > 1:
         bests = [grid.az[np.unravel_index(int(np.argmin(s)), grid.shape)[0]] for s in surfs]
         if geo.circ_spread(bests) > cfg.stack_spread_deg:
             surfs = surfs[-1:]
     s = np.sqrt(np.mean(surfs, axis=0)).reshape(grid.shape)
     mins = minima(s)
+    mins = mins[np.isfinite(s[mins[:, 0], mins[:, 1]])]
+    if len(mins) == 0:
+        return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["window"])
     i1 = tuple(mins[0])
     b1 = grid.B[np.ravel_multi_index(i1, grid.shape)]
     s1, s2 = float(s[i1]), None

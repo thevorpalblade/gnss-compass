@@ -71,3 +71,34 @@ def test_screening_drops_a_half_cycle_and_refuses_a_wrong_prediction():
     assert kept is not None and len(kept) < len(dd)
     assert ("G07", 1575.42e6) not in set(zip(kept.sat, kept.freq))      # the slipped L1 row
     assert gyro.screen_dd(dd, prediction(az=150.0), Config()) is None     # half pass by chance: refused
+
+
+# -- the search window and the per-epoch slip check -------------------------------------------------
+def test_window_restricts_the_search():
+    cfg, grid = Config(), Grid(Config())
+    dd = dd_for(synth.sky(6, seed=1))
+    stack = [(dd, surface(dd, grid))]
+    inside = search(stack, cfg, grid, gyro.window(prediction(), cfg))
+    assert inside.accepted and geo.angdiff(geo.azimuth_deg(inside.fit.b), 120.0) < 1.0
+    away = search(stack, cfg, grid, gyro.window(prediction(az=150.0), cfg))
+    assert not away.accepted
+
+
+def tracking(extra, pred):
+    sky = synth.sky(6, seed=1)
+    cfg = Config()
+    tr = Tracker(cfg)
+    dd0 = dd_for(sky)
+    tr.init(dd0, np.round(dd0.phi - dd0.u @ (B_TRUE * 0.893) / dd0.lam).astype(int))
+    tr.b = B_TRUE * 0.893
+    return tr.step(dd_for(sky, extra=extra, seed=1), pred)
+
+
+def test_slip_check_catches_a_half_cycle_slip():
+    res = tracking({("G07", "1C"): 0.5}, prediction())
+    assert res.ok and "G07" in res.slipped and not res.aid_mismatch
+
+
+def test_slip_check_ignores_a_wrong_prediction():
+    res = tracking(None, prediction(az=150.0))
+    assert res.ok and res.aid_mismatch and not res.slipped

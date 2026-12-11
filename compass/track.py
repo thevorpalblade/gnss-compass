@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from compass.fusion.aid import off_carried
 from compass.lsq import Fit, solve_baseline
 from compass.rtcm import L5_HZ
 from compass.validate import check
@@ -17,6 +18,7 @@ class TrackResult:
     slipped: list = field(default_factory=list)
     refixed: list = field(default_factory=list)
     reason: str = ""
+    aid_mismatch: bool = False      # most carried integers disagreed with the prediction: it was ignored
 
 
 class Tracker:
@@ -89,13 +91,31 @@ class Tracker:
                               c.sigma_phase_cyc, c.sigma_len_m, b0=self.b)
 
     # -- main --------------------------------------------------------------
-    def step(self, dd) -> TrackResult:
+    def _pred_check(self, dd, pred, slipped) -> bool:
+        """Per-epoch slip check against the gyro's predicted baseline (covers GLONASS and half cycles).
+        Returns True when the prediction disagreed with most integers and was ignored."""
+        rows = [k for k in range(len(dd)) if self._known(dd, k)]
+        if not rows:
+            return False
+        b = pred.b_enu * self.cfg.baseline_m
+        x = np.array([dd.phi[k] - self._N(dd, k) - dd.u[k] @ b / dd.lam[k] for k in rows])
+        bad = off_carried(x, pred, self.cfg, dd.lam[rows])
+        if bad is None:
+            return True
+        for k, is_bad in zip(rows, bad):
+            if is_bad:
+                self._drop(dd, k, slipped)
+        return False
+
+    def step(self, dd, pred=None) -> TrackResult:
+        """pred: optional usable compass.fusion.aid.Prediction for the per-epoch slip check."""
         c = self.cfg
         slipped: list = []
         for k in np.nonzero(dd.slip)[0]:
             self._drop(dd, int(k), slipped)
         self._gf_check(dd, slipped)
         dd = self._rebase(dd)
+        mismatch = self._pred_check(dd, pred, slipped) if pred is not None else False
         rows = [k for k in range(len(dd)) if self._known(dd, k)]
         fit = None
         while len(rows) >= c.hold_min_sats:
@@ -106,7 +126,7 @@ class Tracker:
             self._drop(dd, rows.pop(w), slipped)
             fit = None
         if fit is None:
-            return TrackResult(False, n_used=len(rows), slipped=slipped, reason="few")
+            return TrackResult(False, n_used=len(rows), slipped=slipped, reason="few", aid_mismatch=mismatch)
         refixed = []
         for k in range(len(dd)):
             g = self._g(dd, k)
@@ -123,4 +143,4 @@ class Tracker:
         self.b = fit.b
         systems = sorted({dd.sys[k] for k in rows})
         fails = check(fit, systems, c, c.hold_min_sats)
-        return TrackResult(not fails, fit, len(rows), systems, slipped, refixed, ",".join(fails))
+        return TrackResult(not fails, fit, len(rows), systems, slipped, refixed, ",".join(fails), mismatch)
