@@ -43,7 +43,7 @@ never commit them to the public repo.
   yet, `heading`: fused). While it is `heading` with sigma under `coast_out_sigma_deg`, headingTrue is
   sent at 10 Hz from the filter, corrected for pitch and heel, and keeps coming through short GNSS gaps.
   `gated` counts fixes the filter refused as inconsistent with the gyro (never published, not even as a
-  per-fix heading); `resets` counts runs of fixes
+  per-fix heading, and never sent to the relay as truth); `resets` counts runs of fixes
   that were jointly inconsistent, after which the next fix sets the heading again.
 - The Pi has no clock battery. The variation uses the system date, which only needs to be right to the month.
 

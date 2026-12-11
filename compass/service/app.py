@@ -79,7 +79,7 @@ class Service:
         if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None and not gated:
             self.sk.broadcast(signalk.heading_true(sol.heading_deg))      # no fused heading: as before
         line = truth.truth_line(sol, self.var.deg, self.cfg.truth_max_sigma_deg)
-        if line is not None:
+        if line is not None and not gated:
             self.truth.send(line)
         self.rec.solution(sol)
 
