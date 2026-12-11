@@ -195,3 +195,43 @@ was taped to the rod at an odd angle (`orient x=stbd y=up`, board pitched 34–4
   median 0.53°, 95th percentile 2.0°, maximum 3.7°.
 - The IMU frame decoder was quadratic on large inputs (over 10 min for this 28 MB file in one call); it now walks
   an index (17 s).
+
+## Gyro-aided search (phase 4, 2026-12-11)
+
+The solver now uses the filter's predicted baseline: a narrow search window (±3° azimuth, ±6° tilt), screening of
+double differences and carried integers against the prediction, and a veto on weak unaided solutions (ratio below
+`xcheck_ratio`) outside the window. The unaided full search always runs first. Plan:
+`docs/superpowers/plans/2026-12-11-aided-search.md`.
+
+**12-minute outdoor set** (old settings, `ratio_min` 1.3, mask 15°), still simulated gyro:
+
+| | true fixes tracked | false fixes tracked | false fixes reaching the filter | gyro vetoes |
+|---|---|---|---|---|
+| unaided | 86 | 22 | 0 (gated) | – |
+| aided, gyro seeds 2, 3, 4 | 91, 91, 91 | 0, 0, 0 | 0 | 9–11 |
+| aided, gyro seed 1 | 3 | 50 | 47 | 1 |
+
+**Snow-bank set** (2 h, real relay gyro), solver rerun on the recorded receivers:
+
+| | true fixes | false fixes reaching the filter | epochs with a published heading | error median / p95 / max |
+|---|---|---|---|---|
+| unaided | 2138 | 0 (151 gated) | 4200 | 0.52 / 1.96 / 3.8° |
+| aided | 2759 (+185 unconfirmed) | 0 (68 gated) | 4831 | 0.49 / 1.96 / 5.0° |
+
+Findings:
+- **Feedback lock-in is real.** When aided fixes were fed to the filter, a wrong integer set 4–5° from the truth
+  (it passes validation) dragged the filter, which moved the window, which admitted the next wrong fix: the filter
+  crept from 352° to 21° in 8 minutes. Fixes produced with the prediction are now "unconfirmed" and never reach
+  the filter, the truth link or the per-fix heading until the unaided search agrees within 2°.
+- **Wrong integer sets sit 4–5° from the truth** on the 0.893 m baseline, so the azimuth window is ±3° (real fixes
+  stayed within 2.6° of a usable prediction, p99 1.5°), and aided fits whose least-squares refinement leaves the
+  window are refused. GNSS tilt wanders up to 6.2° (p99 3.3°), so the tilt window is ±6°; at ±3° 1.5% of good
+  fixes were wrongly refused.
+- **Screening with a wrong prediction passes about half the double differences by chance** (the 0.25-cycle floor
+  is half the 0.5-cycle range), so a prediction is used only when two thirds agree.
+- **Remaining gap:** a false fix that arrives before the filter has any heading cannot be vetoed (seed 1 above;
+  phase-3 stacking alone does the same on `main`: tiny gyro differences flip marginal ratio tests, the first true
+  tracks fail, and the false fix comes first).
+- **Coasting under fast cooling:** both snow-bank maxima come at the end of long coasts with too few satellites
+  (85–93 min): heading σ near the 2° publishing limit, real drift about 2.5σ. The coasting model needs a look
+  (phase 2 tuning), independently of the aid.
