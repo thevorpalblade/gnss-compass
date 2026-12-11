@@ -27,6 +27,8 @@ class ServiceConfig:
     max_record_min: int = 120
     truth_max_sigma_deg: float = 1.0
     silence_s: float = 5.0
+    fusion: bool = True                 # gyro fusion from the relay's raw IMU stream
+    coast_out_sigma_deg: float = 2.0    # publish fused heading while its 1-sigma is below this
     solver: dict = field(default_factory=dict)
 
     def solver_config(self) -> Config:

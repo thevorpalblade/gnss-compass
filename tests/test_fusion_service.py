@@ -1,0 +1,76 @@
+"""The fusion inside the service: fused heading published at 10 Hz, and per-fix publishing as before when
+there is no fused heading."""
+import json, math
+
+import numpy as np
+
+from compass.fusion.rot import baseline_body
+from compass.imu import frames
+from compass.service import config as scfg, nmea
+from compass.service.app import Service
+from compass.solver import Solution
+from tests import fusion_sim as fs
+
+BB = baseline_body("starboard")
+
+
+def frames_for(samples):
+    def raw(v, scale):
+        return [int(np.clip(round(x / scale), -32768, 32767)) for x in v]
+    out = frames.encode(frames.CONFIG, frames.GYRO_SCALE, frames.ACC_SCALE, frames.MAG_SCALE,
+                        1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 0.0, *([0.0] * 9), 0.0, 0.0, 0.0, 0.0, 0)
+    for s in samples:
+        out += frames.encode(frames.INERTIAL, int(round(s.t * 1e6)), 0, *raw(s.gyro, frames.GYRO_SCALE),
+                             *raw(s.acc, frames.ACC_SCALE))
+    return out
+
+
+def headings(lines):
+    return [math.degrees(v["value"]) for ln in lines for v in json.loads(ln)["updates"][0]["values"]
+            if v["path"] == "navigation.headingTrue"]
+
+
+def make(tmp_path, **kw):
+    cfg = scfg.parse({"relay_host": "127.0.0.1", "rover_side": "starboard", "state_dir": str(tmp_path), **kw})
+    svc = Service(cfg)
+    sent = []
+    svc.sk.broadcast = sent.append
+    return svc, sent
+
+
+def test_fused_heading_replaces_per_fix_heading(tmp_path):
+    svc, sent = make(tmp_path)
+    t, R = fs.motion(12, yaw0=100.0, heel_deg=15.0, pitch_deg=4.0)
+    S = fs.imu(t, R, noise=math.radians(0.003))
+    k = len(t) - 1
+    svc.fusion.feed_imu(frames_for(S))
+    b = fs.fix(R[k - 30], BB, sigma_deg=0.0)
+    sol = Solution(fs.tow_ms(t[k - 30]), "TRACK", 0.0, 0.0, 0.2, 0.3, list(b), 0.0)
+    svc.solver.step = lambda base, rover, aid=None: sol
+    svc.on_epoch(None, None)                     # the fix initialises the fused heading ...
+    assert headings(sent) == []                  # ... so the per-fix heading is not published
+    svc.publish_fused()
+    h = headings(sent)
+    assert len(h) == 1 and abs((h[0] - 100.0 + 180) % 360 - 180) < 0.3
+    assert "fusion heading" in svc.status_text()
+
+
+def test_without_imu_the_per_fix_heading_is_published(tmp_path):
+    svc, sent = make(tmp_path)
+    sol = Solution(1000, "TRACK", 42.0, 0.0, 0.2, 0.3, [0.0, 0.893, 0.0], 0.0)
+    svc.solver.step = lambda base, rover, aid=None: sol
+    svc.on_epoch(None, None)
+    svc.publish_fused()
+    assert len(headings(sent)) == 1 and abs(headings(sent)[0] - 42.0) < 1e-4
+
+
+def test_fusion_can_be_switched_off(tmp_path):
+    svc, _ = make(tmp_path, fusion=False)
+    assert svc.fusion is None and "fusion" not in svc.status_text()
+
+
+def test_rmc_speed():
+    rmc = b"$GNRMC,123519,A,4807.0380,N,01131.0000,E,10.0,084.4,230394,,,A*5A\r\n"
+    assert abs(nmea.rmc_speed_mps(rmc) - 10.0 * 1852 / 3600) < 1e-9
+    assert nmea.rmc_speed_mps(rmc.replace(b",A,48", b",V,48")) is None
+    assert nmea.rmc_speed_mps(b"$GNGGA,123519,4807.038,N*47\r\n") is None

@@ -37,7 +37,13 @@ never commit them to the public repo.
 
 - `journalctl -u gnss-compass -f`: once a minute a summary line, plus state changes and relay reconnects.
 - `relay ... unreachable`: check `relay_host`; the relay's own status is `printf 'status\n' | nc RELAY 2100`.
-- No heading in SignalK: it is only sent in TRACK. `status` shows the solver state and the share of TRACK.
+- No heading in SignalK: without a fused heading it is only sent in TRACK. `status` shows the solver state
+  and the share of TRACK.
+- Gyro fusion: `status` has an `imu up|down` line with the filter state (`off`: no IMU data, `tilt`: no fix
+  yet, `heading`: fused). While it is `heading` with sigma under `coast_out_sigma_deg`, headingTrue is
+  sent at 10 Hz from the filter, corrected for pitch and heel, and keeps coming through short GNSS gaps.
+  `gated` counts fixes the filter refused as inconsistent with the gyro; `resets` counts runs of fixes
+  that were jointly inconsistent, after which the next fix sets the heading again.
 - The Pi has no clock battery. The variation uses the system date, which only needs to be right to the month.
 
 ## First run on the Pi (checklist)

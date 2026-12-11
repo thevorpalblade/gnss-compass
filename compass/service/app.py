@@ -6,6 +6,7 @@ import logging
 import pathlib
 import time
 
+from compass.fusion.fusion import Fusion
 from compass.io import Pairer
 from compass.orbits import EphStore
 from compass.receiver import ReceiverDecoder, gnsslog
@@ -38,6 +39,9 @@ class Service:
         self.reconnects = 0
         self.recent = collections.deque(maxlen=600)      # solver states over the last ~10 min
         self.last = None
+        self.fusion = Fusion(cfg.rover_side, cfg.heading_offset_deg, cfg.coast_out_sigma_deg) \
+            if cfg.fusion else None
+        self.imu_up = False
         self._stop = None
         self._new_session()
 
@@ -53,12 +57,17 @@ class Service:
         if role == "base":
             for s in self.nmea_x.feed(data):
                 self.nmea_out.broadcast(nmea.with_variation(s, self.var.deg))
+                v = nmea.rmc_speed_mps(s)
+                if v is not None and self.fusion is not None:
+                    self.fusion.set_speed(v)
         for ep in self.dec[role].feed(data):
             for b, r in self.pairer.add(role, ep):
                 self.on_epoch(b, r)
 
     def on_epoch(self, base, rover):
-        sol = self.solver.step(base, rover)
+        sol = self.solver.step(base, rover, aid=self.fusion.aid if self.fusion is not None else None)
+        if self.fusion is not None:
+            self.fusion.on_solution(sol)
         prev = self.last.state if self.last is not None else None
         self.last = sol
         self.recent.append(sol.state)
@@ -67,12 +76,54 @@ class Service:
         if self.var.update(self.solver.llh, datetime.datetime.now(datetime.timezone.utc)):
             log.info("magnetic variation %.2f deg", self.var.deg)
             self.sk.broadcast(signalk.magnetic_variation(self.var.deg))
-        if sol.state == "TRACK" and sol.heading_deg is not None:
-            self.sk.broadcast(signalk.heading_true(sol.heading_deg))
+        if sol.state == "TRACK" and sol.heading_deg is not None and self.fused() is None:
+            self.sk.broadcast(signalk.heading_true(sol.heading_deg))      # no fused heading: as before
         line = truth.truth_line(sol, self.var.deg, self.cfg.truth_max_sigma_deg)
         if line is not None:
             self.truth.send(line)
         self.rec.solution(sol)
+
+    def fused(self):
+        return self.fusion.heading() if self.fusion is not None else None
+
+    def publish_fused(self):
+        """Called at 10 Hz: the fused bow heading, while it is good enough."""
+        h = self.fused()
+        if h is not None:
+            self.sk.broadcast(signalk.heading_true(h[0]))
+
+    async def _fast(self):
+        while True:
+            await asyncio.sleep(0.1)
+            self.publish_fused()
+
+    async def _imu_loop(self):
+        """The relay's raw IMU stream, reconnecting; the fusion simply stays off while it is down."""
+        fusion = self.fusion
+        assert fusion is not None
+        backoff = 1.0
+        while True:
+            try:
+                r, w = await asyncio.wait_for(
+                    asyncio.open_connection(self.cfg.relay_host, self.cfg.relay_imu_port), 10)
+            except (OSError, TimeoutError):
+                await asyncio.sleep(backoff)
+                backoff = min(30.0, backoff * 2)
+                continue
+            self.imu_up, backoff = True, 1.0
+            log.info("relay IMU stream connected")
+            try:
+                while True:
+                    data = await asyncio.wait_for(r.read(65536), self.cfg.silence_s)
+                    if not data:
+                        break
+                    fusion.feed_imu(data)
+            except (ConnectionError, OSError, TimeoutError) as e:
+                log.warning("relay IMU stream lost: %s", e)
+            finally:
+                w.close()
+                self.imu_up = False
+            await asyncio.sleep(backoff)
 
     # --- relay link ---------------------------------------------------------------------------------------
     async def _relay_loop(self):
@@ -181,7 +232,8 @@ class Service:
                 f"truth sent {self.truth.sent} ok {self.truth.accepted} rejected {self.truth.rejected}"
                 f"  variation {var}\n"
                 f"clients signalk {self.sk.count()} nmea {self.nmea_out.count()} status {self.status.count()}\n"
-                f"{self.rec.status()}\n")
+                f"{self.rec.status()}\n"
+                + (f"imu {'up' if self.imu_up else 'down'}  {self.fusion.status()}\n" if self.fusion else ""))
 
     def command(self, line: str) -> str:
         parts = line.split()
@@ -211,6 +263,8 @@ class Service:
             ready.set()
         tasks = [asyncio.create_task(self._relay_loop()), asyncio.create_task(self.truth.run()),
                  asyncio.create_task(self._periodic())]
+        if self.fusion is not None:
+            tasks += [asyncio.create_task(self._imu_loop()), asyncio.create_task(self._fast())]
         stop_wait = asyncio.create_task(self._stop.wait())
         done, _ = await asyncio.wait([stop_wait, *tasks], return_when=asyncio.FIRST_COMPLETED)
         error = next((t.exception() for t in done if t is not stop_wait and not t.cancelled() and t.exception()),

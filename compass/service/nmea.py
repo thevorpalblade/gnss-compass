@@ -29,6 +29,19 @@ class NmeaExtractor:
         return out
 
 
+def rmc_speed_mps(sentence: bytes):
+    """Speed over ground from a valid RMC sentence, m/s; None for other sentences or no fix."""
+    if sentence[3:6] != b"RMC" or b"*" not in sentence:
+        return None
+    f = sentence[1:sentence.index(b"*")].decode(errors="replace").split(",")
+    if len(f) < 8 or f[2] != "A" or not f[7]:
+        return None
+    try:
+        return float(f[7]) * 1852.0 / 3600.0
+    except ValueError:
+        return None
+
+
 def with_variation(sentence: bytes, deg) -> bytes:
     """Fill an RMC sentence's empty magnetic-variation fields with `deg` (east positive), as a marine GPS would.
     The LC29H leaves them empty, and SignalK would otherwise publish navigation.magneticVariation = null
