@@ -123,3 +123,57 @@ figures as indicative.
 5. **Validate by geometry, not by ratio:** length within 3 cm (Wang 2021, Xu 2024), plus a pitch limit.
 6. Use the masks the papers use: **elevation ≥ 15°, SNR ≥ 30 dB-Hz**, about what we found empirically (33 dB-Hz).
 7. Target: about **0.1–0.2° heading at 0.893 m under open sky** (Xu 2024 got 0.1° at 1.1 m with similar-class hardware).
+
+## Gyro / GNSS-attitude fusion (read 2026-12-11, for sub-project 5)
+
+Local copies in `papers/` (gitignored) unless noted.
+
+### Gao et al. 2021, Remote Sens. 13(14):2710 ([MDPI](https://www.mdpi.com/2072-4292/13/14/2710)): tightly coupled
+- One EKF, state `[φ (misalignment), b_g (gyro bias, 1st-order Gauss-Markov), DD ambiguities]`; single-epoch
+  ambiguities (infinite process noise). DD code + phase as measurements; MEMS-predicted attitude is the
+  linearisation point, giving much better float solutions; MLAMBDA search.
+- **MAQC** (the bigger win): predict each DD range from the MEMS attitude; reject DDs whose residual exceeds
+  `3·sqrt(σ²_obs + σ²_mems)` before the search; if the ratio test fails, drop the largest fixed residual and
+  retry (about 3 times). It needs a time limit after an outage, because the covariance stops matching reality.
+- Hardware: 1.12 m and 0.99 m baselines, Mosaic-X5 at 1 Hz, GPS L1 + BDS B1, ADIS16460 (bias stability
+  8 °/h, raw biases about (300, 90, 1000) °/h).
+- Urban (Table 3, RMS deg; GNSS / TC / TC-QC): yaw 3.17 / 0.32 / 0.20, pitch 3.34 / 0.46 / 0.44, roll
+  6.77 / 0.54 / 0.50; AR success 67% / 93% / 97.8%. Open sky: AR 97% / 95% / 100%, yaw 0.25 → 0.12.
+- 2 min outage: about 0.8° predicted (residual bias 24 °/h); 2° at 1 m baseline = 4 cm < λ/2, so half-cycle
+  slips stay detectable for about 2 min.
+
+### Zhu, Hu, Liu & Zhang 2019, IEEE Sensors J. 19(9):3449: loosely coupled + FDE
+- EKF state `[φ, b_g, s_g]` (9); measurements are GNSS heading/pitch from LAMBDA plus accelerometer
+  pitch/roll, with line-of-sight and Coriolis accelerations removed using GNSS velocity. Closed loop, updated
+  at each GNSS epoch.
+- FDE for GNSS attitude, thresholds tuned against a reference IMU: PDOP of fixed satellites > 7,
+  baseline-length error > 0.06 m (heading), heading σ > 4°, plus a chi-square innovation test. All outliers
+  were rejected; heading 0.2° in a challenged environment, 1.12 m baseline, Xsens MTi-G-710.
+- 300 s outage: average accumulated error 2.37° heading, 0.88° pitch, 1.40° roll.
+
+### Yoder & Humphreys 2022, arXiv:2201.11776: tightly coupled UKF, consumer IMU
+- 15-state UKF on SO(3) (position, velocity, attitude, accelerometer and gyro biases as Ornstein-Uhlenbeck,
+  τ = 100 s). Every epoch re-resolves the integers (assumes slips every epoch); ILS with an integer-aperture
+  test (P_f = 0.001).
+- Consumer IMU (BMX055) parameters after hand-tuning up from the datasheet: gyro noise 0.05 °/s/√Hz,
+  bias σ 30 °/h. Industrial (3DM-GX5-25): 0.01 °/s/√Hz, 8 °/h.
+- EKF linearisation of the baseline only fails when 1σ yaw > about 8°; on their data (attitude error < 2°)
+  EKF = UKF. So an EKF is fine for us while the filter is converged.
+- **False-fix detection is critical**: a windowed carrier-phase NIS (10 epochs) triggers a soft reset to a
+  parallel float-only filter. Without it P_f was 10–24% instead of 0.3–0.4%.
+- Results: fix availability 77% unaided → 96.6% consumer IMU → 97.5% industrial; attitude RMS with the
+  consumer IMU about 0.26–0.6° (yaw 0.26°). Urban driving, 1.07 m baseline, 5 Hz GNSS.
+
+### Li et al. 2018 (already in this file above): the INS option
+- With INS pitch, the ambiguity-function search becomes a 1-D heading search, if the pitch error is under
+  `0.125·λ/l` (about 1.5° for our 0.89 m baseline on L1).
+
+### Perov & Shatilov 2020, Sensors 20(8):2203: deep integration (not applicable)
+- Gyro-aided vector tracking of inter-antenna phase differences inside the receiver; simulation only. Needs
+  access to the tracking loops, which the LC29H doesn't give.
+
+### Still to read
+- Eling, Zeimetz & Kuhlmann 2015, GPS Solutions, "Development of an instantaneous GNSS/MEMS attitude
+  determination system": MEMS-aided AFM, over 99% success (per Gao's review). Springer, paywalled.
+- "Research on Low-Cost Attitude Estimation for MINS/Dual-Antenna GNSS Integrated Navigation Method",
+  Sensors 2019 (PMC6630792): PMC blocked the automated fetch.
