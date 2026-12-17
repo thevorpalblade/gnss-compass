@@ -61,7 +61,7 @@ python3 tools/make_imu_vectors.py   # after changing compass/imu: regenerate the
 scripts/flash_firmware.sh build/firmware/gnss_relay.uf2
 
 # Pico solver experiment (branch feature/pico-fusion): the C search against the Python, and its timing on the Pico
-.venv/bin/python -m pytest tests/test_fx_search.py -v -s -p no:asyncio
+.venv/bin/python -m pytest tests/test_fx_search.py tests/test_fx_solver.py -v -s -p no:asyncio
 scripts/flash_firmware.sh build/firmware/search_bench.uf2   # then read its USB serial port; flash gnss_relay.uf2 back
 
 # Check one receiver: firmware, MSM7 enable, RTCM summary

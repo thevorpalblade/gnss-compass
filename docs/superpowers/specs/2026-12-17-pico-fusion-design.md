@@ -87,9 +87,10 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
 
 ## Phases
 
-1. **Search in C** (`firmware/fusion/fx_search.c`): unaided + window, host-tested against the Python on synthetic
+1. **Search in C** (`firmware/fusion/fx_search.c`, done): unaided + window, host-tested against the Python on synthetic
    vectors (committed) and dataset vectors (generated into `build/`, never committed), and a Pico benchmark app.
-2. Least squares, validation, tracker and solver state machine in C, fed from Python-exported double differences.
+2. Least squares, validation, tracker and solver state machine in C, fed from Python-exported double differences
+   (done: plan `docs/superpowers/plans/2026-12-17-pico-solver.md`, results below).
 3. Orbits, RTCM MSM7/ephemeris decoding, lock monitor, double differences: the C runs from the raw streams.
 4. Filter (cloning, preintegration), aid (window, screening, rotated stacking), fusion screen.
 5. Integration on core 1 of `gnss_relay`: heading out over the existing SignalK path; measured timing and RAM.
@@ -99,6 +100,23 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
 Every C module is checked against the Python reference: exact decisions (integers, states) and tolerances on
 continuous outputs. Vectors from recorded datasets contain the recording location, so they are generated into
 `build/` by the tests and never committed (public repo); committed vectors are synthetic only.
+
+### Phase 2 results (2026-12-17)
+
+Least squares, validation, tracker and solver state machine in C (`fx_lsq.c`, `fx_track.c`, `fx_solver.c`).
+
+- **Exact** with the Python's search rankings replayed: 24 least-squares cases; 137 synthetic epochs (search, fix,
+  track, flagged and unflagged slips, reference change, hold and timeout, no position, turning, starboard mount);
+  727 epochs (12 min) and 7,194 epochs (2 h): 0 mismatches in state, flags, n_dd, systems, ratio, heading and roll
+  (to 1e-6 deg), sigmas and baseline.
+- **With the C's own search**, scored against `meta.json` truth: 2 h dataset, C 2,162 of 2,375 fixes within
+  tolerance (91.0%), Python 2,114 of 2,289 (92.4%); states agree in 97.0% of epochs. 12 min dataset: the C never
+  fixes, the Python fixes once (24 epochs), on a ratio of 1.5037 against `ratio_min` 1.5 that the C's fixed-point
+  ratio puts just under: the recording only just fixes at all.
+- **On the Pico** (125 MHz, synthetic 15-epoch scenario, 30 double differences): all 15 states as the Python,
+  headings within 1e-6 deg. A step from SEARCH: mean 57 ms, worst 81 ms (stack of 3); from TRACK: mean 6.7 ms,
+  ~4 ms without the cross-check search every 10th epoch (37 ms with it). Static RAM: solver 23.8 KB + search
+  35.8 KB = 59.6 KB.
 
 ## Follow-ups
 
