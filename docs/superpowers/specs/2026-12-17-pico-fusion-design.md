@@ -83,3 +83,12 @@ Estimated cost: ~8-15 ms per epoch unaided on one core (vs ~0.6 s with software 
 Every C module is checked against the Python reference: exact decisions (integers, states) and tolerances on
 continuous outputs. Vectors from recorded datasets contain the recording location, so they are generated into
 `build/` by the tests and never committed (public repo); committed vectors are synthetic only.
+
+## Follow-ups
+
+- **Make the solver's stack-spread rule robust (Python first, then the C).** `rank()` drops the stack when the
+  per-epoch best azimuths spread over 10 deg, but a single noisy epoch's best can be a near-tie between two far
+  directions (seen: 145 vs 50 deg within 1.5-3%, 2026-12-11 snowbank dataset), so the rule flips on noise and the
+  ratio test with it. Ideas: ignore epochs whose own best is not clearly separated (own ratio below ~1.1), or
+  compare each epoch's surface at the stacked best instead of its argmin. Check with the dataset regressions.
+  Until then the C/Python comparison marks such stacks "fragile" (tools/make_search_vectors.py).
