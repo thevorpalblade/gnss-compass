@@ -374,6 +374,13 @@ static int near_cells(int a, int b) {      /* within one grid step in azimuth (w
     return da <= 1 && dt <= 1;
 }
 
+/* Within 3%, or both far above every threshold the solver uses (ratio_min 1.5, xcheck_ratio 2): with the truth
+ * on a grid cell and no noise, the Python's ratio divides by a residual near 0, the C one by its 1/256-cycle floor. */
+static int same_ratio(double c, double py) {
+    if (isinf(py) || isinf(c)) return isinf(py) && isinf(c);
+    return fabs(c / py - 1.0) < 0.03 || (c >= 10.0 && py >= 10.0);
+}
+
 static void run_file(const char *path, int strict) {
     FILE *f = fopen(path, "r");
     if (!f) {
@@ -423,8 +430,8 @@ static void run_file(const char *path, int strict) {
                 CHECK((int)r.status == st);
                 if (st == FXS_OK && (int)r.status == st) {
                     CHECK(r.best == best);
-                    CHECK((isinf(ratio) && isinf(r.ratio)) || fabs(r.ratio / ratio - 1.0) < 0.03);
-                    if (r.best != best || !(isinf(ratio) ? isinf(r.ratio) : fabs(r.ratio / ratio - 1.0) < 0.03))
+                    CHECK(same_ratio(r.ratio, ratio));
+                    if (r.best != best || !same_ratio(r.ratio, ratio))
                         printf("  case %d: C cell %d ratio %.4f, Python cell %d ratio %.4f\n", n_case, r.best,
                                r.ratio, best, ratio);
                 }
@@ -557,6 +564,7 @@ void fxs_cell_unit(int cell, double u[3]);   /* the cell's unit baseline, ENU */
 #include "fx_search.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #ifdef FX_ON_PICO
 #define FX_HOT __attribute__((section(".time_critical.fx_search")))   /* run from RAM, not XIP flash */
