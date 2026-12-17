@@ -42,7 +42,23 @@ rewriting the relay on embassy-rp or a mixed build, and no Rust embedded toolcha
 **Measured (2026-12-17, scratch replay):** replacing `surface_b` with an integer emulation of (1)-(2) at F = 8,
 6 and 5 bits gave per-epoch identical states and headings to the Python on
 `2026-12-09_static-north_12min` (727 epochs) and `2026-12-11_snowbank-imu_2h` (7,194 epochs, 2,289 tracking).
-Estimated cost: ~8-15 ms per epoch unaided on one core (vs ~0.6 s with software floats).
+Estimated cost was ~8-15 ms per epoch; measured below.
+
+**Measured on the Pico W (2026-12-17, `search_bench`, 125 MHz, one core, 30 double differences per epoch):**
+
+| Version | 1 epoch | stack of 5 |
+|---|---|---|
+| first C version (float table setup, `acos` runner-up test, mask-and-subtract fraction) | 68 ms | 318 ms |
+| integer table setup, sign-extension fraction (`(int32)(y << 10) >> 24`), dot-product runner-up test | 29.1 ms | 125.7 ms |
+| + division-free minima scan in RAM, inner loop unrolled by 2 | **28.7 ms** | **121.7 ms** |
+
+The inner loop compiles to ~13 cycles per candidate per double difference (M0+ loads are 2 cycles; there is no
+post-increment `ldrsh`), not the 6-8 estimated: ~17 ms per epoch; the rest is per-cell overhead (the division by
+the row count calls a flash helper) and ~5.5 ms fixed per search (minima, runner-up). A stack of 5 is 12% of a
+core at 1 Hz. Still available: the second core (~2x), 200 MHz (~1.6x), a reciprocal instead of the division.
+Static RAM of the search: 35.8 KB (`sum` 21.3, `ptab` 13.8, `minbits` 0.7) plus the 3.5 KB `fxs_cfg_t`.
+Equivalence with the Python (tests/test_fx_search.py): 693 searches (12 min) and 1,283 (first 30 min of the 2 h
+dataset), 0 status, decision or far-best mismatches; near-best and stack-spread near-tie differences are listed.
 
 ### Least squares and tracking (`compass/lsq.py`, `compass/track.py`)
 

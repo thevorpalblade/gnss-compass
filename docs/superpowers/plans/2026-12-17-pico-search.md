@@ -46,7 +46,7 @@ pytest (`.venv/bin/python -m pytest -q -p no:asyncio`).
 - Tie rule: a minimum counts as "far" from the best only when more than `2 * grid_step_deg + 1e-6` degrees
   away. Cells exactly two grid steps apart (5 deg, common along tilt) were decided by float rounding before.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_search.py`:
 
@@ -76,12 +76,12 @@ def test_rank_window_without_cells_is_none():
     assert rank([s], CFG, GRID, (1.25, 0.0, 0.5, 6.0)) is None
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `.venv/bin/python -m pytest tests/test_search.py -q -p no:asyncio`
 Expected: FAIL with `ImportError: cannot import name 'rank'`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `compass/search.py`, add after `window_mask` and replace the part of `search` after the count check:
 
@@ -143,12 +143,12 @@ def search(stack, cfg, grid, window=None) -> SearchResult:
     return SearchResult(not reasons, fit, N.astype(int), ratio, len(dd), systems, reasons)
 ```
 
-- [ ] **Step 4: Run the whole suite**
+- [x] **Step 4: Run the whole suite**
 
 Run: `.venv/bin/python -m pytest -q -p no:asyncio`
 Expected: all pass (the dataset tests included, when `data/` is present).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add compass/search.py tests/test_search.py
@@ -182,7 +182,7 @@ git commit -m "Search: split the ranking into rank(), for the C port; exactly 2 
   - lines starting with `#` are comments.
 - `tools/make_search_vectors.py [--dataset DIR --out build/... [--max-epochs N]] [--bench-header PATH]`
 
-- [ ] **Step 1: Write the vector generator**
+- [x] **Step 1: Write the vector generator**
 
 `tools/make_search_vectors.py`:
 
@@ -355,7 +355,7 @@ if __name__ == "__main__":
 Run: `.venv/bin/python tools/make_search_vectors.py && grep -c ^case tests/vectors/search_cases.csv`
 Expected: `26`.
 
-- [ ] **Step 2: Write the failing C test**
+- [x] **Step 2: Write the failing C test**
 
 `firmware/tests/test_search.c`:
 
@@ -525,12 +525,12 @@ cc "${CFLAGS[@]}" -I"$F" -DVECTORS="\"$ROOT/tests/vectors\"" "$F/fx_search.c" "$
 "$OUT/test_search"
 ```
 
-- [ ] **Step 3: Run to see it fail**
+- [x] **Step 3: Run to see it fail**
 
 Run: `scripts/test_firmware.sh`
 Expected: compile error, `fx_search.h: No such file or directory`.
 
-- [ ] **Step 4: Implement**
+- [x] **Step 4: Implement**
 
 `firmware/fusion/fx_search.h`:
 
@@ -554,7 +554,8 @@ Expected: compile error, `fx_search.h: No such file or directory`.
 
 typedef struct {
     int n;
-    float g[FXS_MAXDD][3];      /* DDSet.u / DDSet.lam: ENU, cycles per metre (|g| < 128 / baseline) */
+    float g[FXS_MAXDD][3];      /* DDSet.u / DDSet.lam: ENU, cycles per metre; needs |g| < 16 / baseline_m (int32
+                                   range; physically |g| <= 2 / 0.19 m, 9.4 cycles over 0.893 m) */
     double phi[FXS_MAXDD];      /* DDSet.phi, cycles; only the fractional part is used */
 } fxs_epoch_t;
 
@@ -562,8 +563,10 @@ typedef struct {
     double baseline_m;          /* Config.baseline_m */
     int min_dd;                 /* Config.min_dd */
     double stack_spread_deg;    /* Config.stack_spread_deg */
-    float sin_az[FXS_NAZ], cos_az[FXS_NAZ];
+    int32_t sin_az[FXS_NAZ], cos_az[FXS_NAZ];     /* Q14 */
     int32_t cos_t[FXS_NTILT], sin_t[FXS_NTILT];   /* Q14 */
+    double sin_azd[FXS_NAZ], cos_azd[FXS_NAZ], sin_td[FXS_NTILT], cos_td[FXS_NTILT];
+    double cos_far;             /* cos(2 grid steps + 1e-6 deg): runner-ups must be farther than this */
 } fxs_cfg_t;
 
 typedef struct {
@@ -610,7 +613,7 @@ void fxs_cell_unit(int cell, double u[3]);   /* the cell's unit baseline, ENU */
 #define HALF (ONE / 2)
 
 static uint32_t sum[FXS_NCELL];              /* the stack's sum of per-epoch mean-square residuals */
-static int16_t ptab[FXS_MAXDD][FXS_NAZ];     /* L (gE sinA + gN cosA), 1/ONE cycle */
+static int16_t ptab[FXS_NAZ][FXS_MAXDD];     /* L (gE sinA + gN cosA), 1/ONE cycle */
 static uint8_t minbits[(FXS_NCELL + 7) / 8];
 
 static double rad(double d) { return d * (PI / 180.0); }
@@ -620,14 +623,20 @@ void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_spread_d
     c->min_dd = min_dd;
     c->stack_spread_deg = stack_spread_deg;
     for (int a = 0; a < FXS_NAZ; a++) {
-        c->sin_az[a] = (float)sin(rad(a * FXS_STEP_DEG));
-        c->cos_az[a] = (float)cos(rad(a * FXS_STEP_DEG));
+        double A = rad(a * FXS_STEP_DEG);
+        c->sin_azd[a] = sin(A);
+        c->cos_azd[a] = cos(A);
+        c->sin_az[a] = (int32_t)lrint(c->sin_azd[a] * 16384.0);
+        c->cos_az[a] = (int32_t)lrint(c->cos_azd[a] * 16384.0);
     }
     for (int t = 0; t < FXS_NTILT; t++) {
         double T = rad(FXS_TILT0_DEG + t * FXS_STEP_DEG);
-        c->cos_t[t] = (int32_t)lrint(cos(T) * 16384.0);
-        c->sin_t[t] = (int32_t)lrint(sin(T) * 16384.0);
+        c->sin_td[t] = sin(T);
+        c->cos_td[t] = cos(T);
+        c->cos_t[t] = (int32_t)lrint(c->cos_td[t] * 16384.0);
+        c->sin_t[t] = (int32_t)lrint(c->sin_td[t] * 16384.0);
     }
+    c->cos_far = cos(rad(2 * FXS_STEP_DEG + 1e-6));
 }
 
 void fxs_cell_unit(int cell, double u[3]) {
@@ -648,34 +657,48 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
 }
 
 /* One epoch's mean-square fractional residual, added to sum (or replacing it when first); returns the cell of its
- * own minimum inside the window. */
+ * own minimum inside the window. Integer only: the geometry in 1/(ONE * 16) cycle against Q14 azimuth tables gives
+ * ptab; per tilt row, q = phi - L sinT gU (+ rounding) in 1/(ONE * 2^14) cycle, so the inner loop is
+ * q - cosT * ptab, whose fractional cycle is its low 22 bits: shift them to the top, sign-extend back down. */
+#define SH 14
+#define UP (32 - SH - FXS_FBITS)
 static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt,
                                 int first) {
-    int32_t ph[FXS_MAXDD], gu[FXS_MAXDD];
+    int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD], q[FXS_MAXDD];
     int n = e->n;
-    float s = (float)(c->baseline_m * ONE);
+    double s = c->baseline_m * ONE;
     for (int k = 0; k < n; k++) {
-        ph[k] = (int32_t)lrint((e->phi[k] - floor(e->phi[k])) * ONE);
-        gu[k] = (int32_t)lrintf(s * e->g[k][2]);
-        for (int a = 0; a < FXS_NAZ; a++)
-            ptab[k][a] = (int16_t)lrintf(s * (e->g[k][0] * c->sin_az[a] + e->g[k][1] * c->cos_az[a]));
+        ph[k] = (int32_t)lrint((e->phi[k] - floor(e->phi[k])) * ONE) & MASK;
+        ge[k] = (int32_t)lrint(s * 16.0 * e->g[k][0]);
+        gn[k] = (int32_t)lrint(s * 16.0 * e->g[k][1]);
+        gu[k] = (int32_t)lrint(s * e->g[k][2]);
+    }
+    for (int a = 0; a < FXS_NAZ; a++) {
+        int32_t sa = c->sin_az[a], ca = c->cos_az[a];
+        for (int k = 0; k < n; k++) ptab[a][k] = (int16_t)((ge[k] * sa + gn[k] * ca + (1 << 17)) >> 18);
     }
     int best = 0;
     uint32_t bv = UINT32_MAX;
-    for (int a = 0; a < FXS_NAZ; a++) {
-        for (int t = 0; t < FXS_NTILT; t++) {
-            int32_t ct = c->cos_t[t], st = c->sin_t[t];
+    for (int t = 0; t < FXS_NTILT; t++) {
+        int32_t ct = c->cos_t[t], st = c->sin_t[t];
+        for (int k = 0; k < n; k++) q[k] = (ph[k] << SH) - st * gu[k] + (1 << (SH - 1));
+        for (int a = 0; a < FXS_NAZ; a++) {
+            const int16_t *p = ptab[a];
             uint32_t acc = 0;
-            for (int k = 0; k < n; k++) {
-                /* B.g in 1/ONE cycle; the mask keeps the fractional part (two's complement wraps for free) */
-                int32_t x = ph[k] - ((ct * ptab[k][a] + st * gu[k] + 8192) >> 14);
-                int32_t r = ((x + HALF) & MASK) - HALF;
+            int k = 0;
+            for (; k + 1 < n; k += 2) {      /* unrolled by two: the loop overhead is a third of the work */
+                int32_t r0 = (int32_t)((uint32_t)(q[k] - ct * p[k]) << UP) >> (32 - FXS_FBITS);
+                int32_t r1 = (int32_t)((uint32_t)(q[k + 1] - ct * p[k + 1]) << UP) >> (32 - FXS_FBITS);
+                acc += (uint32_t)(r0 * r0) + (uint32_t)(r1 * r1);
+            }
+            if (k < n) {
+                int32_t r = (int32_t)((uint32_t)(q[k] - ct * p[k]) << UP) >> (32 - FXS_FBITS);
                 acc += (uint32_t)(r * r);
             }
             int cell = a * FXS_NTILT + t;
             uint32_t m = n ? acc / (uint32_t)n : 0;
             sum[cell] = first ? m : sum[cell] + m;
-            if (maz[a] && mt[t] && m < bv) {
+            if (maz[a] && mt[t] && (m < bv || (m == bv && cell < best))) {
                 bv = m;
                 best = cell;
             }
@@ -684,39 +707,40 @@ static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const 
     return best;
 }
 
-static uint32_t val(const uint8_t *maz, const uint8_t *mt, int a, int t) {
-    return maz[a] && mt[t] ? sum[a * FXS_NTILT + t] : UINT32_MAX;
-}
-
-/* compass.search.minima: cells <= all 8 neighbours (azimuth wraps, tilt does not), inside the window */
-static void find_minima(const uint8_t *maz, const uint8_t *mt) {
+/* compass.search.minima: cells <= all 8 neighbours (azimuth wraps, tilt does not; cells outside the window count
+ * as +inf), inside the window */
+static FX_HOT void find_minima(const uint8_t *maz, const uint8_t *mt) {
     for (int i = 0; i < (int)sizeof minbits; i++) minbits[i] = 0;
-    for (int a = 0; a < FXS_NAZ; a++)
+    for (int a = 0; a < FXS_NAZ; a++) {
+        if (!maz[a]) continue;
+        int rows[3] = {a ? a - 1 : FXS_NAZ - 1, a, a + 1 < FXS_NAZ ? a + 1 : 0};
         for (int t = 0; t < FXS_NTILT; t++) {
-            if (!maz[a] || !mt[t]) continue;
-            uint32_t v = sum[a * FXS_NTILT + t];
-            int is_min = 1;
-            for (int da = -1; da <= 1 && is_min; da++)
-                for (int dt = -1; dt <= 1; dt++) {
-                    int t2 = t + dt, a2 = (a + da + FXS_NAZ) % FXS_NAZ;
-                    if ((da || dt) && t2 >= 0 && t2 < FXS_NTILT && v > val(maz, mt, a2, t2)) {
-                        is_min = 0;
+            if (!mt[t]) continue;
+            int cell = a * FXS_NTILT + t;
+            uint32_t v = sum[cell];
+            int t0 = t ? t - 1 : 0, t1 = t + 1 < FXS_NTILT ? t + 1 : t, ok = 1;
+            for (int i = 0; i < 3 && ok; i++) {
+                if (!maz[rows[i]]) continue;
+                const uint32_t *row = &sum[rows[i] * FXS_NTILT];
+                for (int t2 = t0; t2 <= t1; t2++)
+                    if (mt[t2] && v > row[t2]) {
+                        ok = 0;
                         break;
                     }
-                }
-            int cell = a * FXS_NTILT + t;
-            if (is_min) minbits[cell >> 3] |= (uint8_t)(1u << (cell & 7));
+            }
+            if (ok) minbits[cell >> 3] |= (uint8_t)(1u << (cell & 7));
         }
+    }
 }
 
 static int is_min(int cell) { return minbits[cell >> 3] >> (cell & 7) & 1; }
 
-static double angle_deg(int c1, int c2) {
-    double u[3], v[3];
-    fxs_cell_unit(c1, u);
-    fxs_cell_unit(c2, v);
-    double d = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    return acos(d > 1 ? 1 : d < -1 ? -1 : d) * (180.0 / PI);
+/* more than 2 grid steps apart (compass.search.rank's runner-up rule), by dot product: no trig per call */
+static int far_apart(const fxs_cfg_t *c, int c1, int c2) {
+    int a1 = c1 / FXS_NTILT, t1 = c1 % FXS_NTILT, a2 = c2 / FXS_NTILT, t2 = c2 % FXS_NTILT;
+    double d = c->cos_td[t1] * c->cos_td[t2] * (c->cos_azd[a1] * c->cos_azd[a2] + c->sin_azd[a1] * c->sin_azd[a2]) +
+               c->sin_td[t1] * c->sin_td[t2];
+    return d < c->cos_far;
 }
 
 void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, const fxs_window_t *win,
@@ -757,7 +781,7 @@ void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, cons
     }
     int b2 = -1;
     for (int j = 0; j < FXS_NCELL; j++)
-        if (is_min(j) && j != b1 && (b2 < 0 || sum[j] < sum[b2]) && angle_deg(b1, j) > 2 * FXS_STEP_DEG + 1e-6)
+        if (is_min(j) && j != b1 && (b2 < 0 || sum[j] < sum[b2]) && far_apart(c, b1, j))
             b2 = j;
     out->status = FXS_OK;
     out->best = b1;
@@ -771,14 +795,14 @@ void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, cons
 }
 ```
 
-- [ ] **Step 5: Run the host tests**
+- [x] **Step 5: Run the host tests**
 
 Run: `scripts/test_firmware.sh`
 Expected: the last line `N checks, 0 failures` for `test_search`. A strict failure prints the case: a noisy
 synthetic case whose two best cells nearly tie is a vector problem, not a C one; replace its seed in
 `synthetic()` and regenerate, and say so in the commit message.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add firmware/fusion tools/make_search_vectors.py tests/vectors/search_cases.csv firmware/tests/test_search.c scripts/test_firmware.sh
@@ -796,7 +820,7 @@ git commit -m "Firmware: fixed-point search ranking in C, checked against the Py
 - Consumes: `tools/make_search_vectors.py --dataset ... --out build/fx-vectors/<name>.csv [--max-epochs N]`,
   `build/firmware-tests/test_search <path>` (Task 2; lenient mode, exit status 0 on success).
 
-- [ ] **Step 1: Write the test**
+- [x] **Step 1: Write the test**
 
 `tests/test_fx_search.py`:
 
@@ -837,7 +861,7 @@ def test_c_search_matches_python_on_dataset(c_search, name, max_epochs):
     assert r.returncode == 0, r.stdout + r.stderr
 ```
 
-- [ ] **Step 2: Run it**
+- [x] **Step 2: Run it**
 
 Run: `.venv/bin/python -m pytest tests/test_fx_search.py -v -s -p no:asyncio`
 Expected: 2 passed, each printing `... 0 status, 0 decision, 0 far-best mismatches (...)`. Found while
@@ -845,7 +869,7 @@ executing: 3 stacks on the 2 h dataset decided the spread rule differently becau
 minima within 1.5-3% (145 vs 50 deg); hence the fragile flag. About 5% of cases are fragile. Any mismatch is a real
 finding: report the case (Python vs C cell and ratio) instead of widening the tolerance.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add tests/test_fx_search.py
@@ -865,12 +889,12 @@ git commit -m "Tests: the C search against the Python on the recorded datasets (
 - Produces: `build/firmware/search_bench.uf2`; over USB serial every 2 s:
   `1 epoch: <min>..<max> us, status 0, cell <c> (expected <e>), ratio <r>` and the same for `5 epochs`.
 
-- [ ] **Step 1: Generate the benchmark stack**
+- [x] **Step 1: Generate the benchmark stack**
 
 Run: `.venv/bin/python tools/make_search_vectors.py --bench-header firmware/apps/search_bench/bench_case.h`
 Expected: the header defines `BENCH_N 5`, `BENCH_BEST1`, `BENCH_BEST5` and `bench_epochs`.
 
-- [ ] **Step 2: Write the app**
+- [x] **Step 2: Write the app**
 
 `firmware/apps/search_bench/main.c`:
 
@@ -935,7 +959,7 @@ pico_add_extra_outputs(search_bench)
 
 and add `${CMAKE_CURRENT_LIST_DIR}/fusion/*.c` to the `FW_OWN_SOURCES` glob.
 
-- [ ] **Step 3: Build**
+- [x] **Step 3: Build**
 
 Run: `scripts/build_firmware.sh`
 Expected: both `gnss_relay.uf2` and `search_bench.uf2` listed, without warnings from our sources;
@@ -945,16 +969,17 @@ executing: without `noinline` GCC inlined it into `fxs_search` in flash, droppin
 per-epoch buffer put the search at 46 KB, so epochs now add straight into the sum (a spread reset recomputes
 the current epoch): 35.8 KB.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add firmware/apps/search_bench firmware/CMakeLists.txt
 git commit -m "Firmware: search_bench, timing the C search on the Pico"
 ```
 
-- [ ] **Step 5: Measure on the device (needs the user: BOOTSEL and flashing)**
+- [x] **Step 5: Measure on the device (needs the user: BOOTSEL and flashing)**
 
-Flash `build/firmware/search_bench.uf2` (hold BOOTSEL while plugging in, copy onto `RPI-RP2`), read the USB serial
+Flash `build/firmware/search_bench.uf2` (`scripts/flash_firmware.sh`, added while executing: a 1200-baud touch on
+the relay's log port now reboots it into BOOTSEL), read the USB serial
 port, and check `cell` equals `expected` and `status 0`. Then flash `gnss_relay.uf2` back.
 
 ---
@@ -965,7 +990,7 @@ port, and check `cell` equals `expected` and `status 0`. Then flash `gnss_relay.
 - Modify: `docs/superpowers/specs/2026-12-17-pico-fusion-design.md` ("Measured")
 - Modify: `README.md` (Common tasks: the bench and the dataset equivalence test)
 
-- [ ] **Step 1: Write down the measured numbers**
+- [x] **Step 1: Write down the measured numbers**
 
 Add the device timings (1 epoch and 5 epochs, clock, rows), RAM from `arm-none-eabi-size`, and the dataset
 equivalence counts from Task 3 under "Measured" in the spec. Add to README's Common tasks:
@@ -976,7 +1001,7 @@ equivalence counts from Task 3 under "Measured" in the spec. Add to README's Com
 scripts/build_firmware.sh   # then flash build/firmware/search_bench.uf2 and read its USB serial port
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add docs/superpowers/specs/2026-12-17-pico-fusion-design.md README.md

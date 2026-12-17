@@ -17,7 +17,8 @@
 
 typedef struct {
     int n;
-    float g[FXS_MAXDD][3];      /* DDSet.u / DDSet.lam: ENU, cycles per metre (|g| < 128 / baseline) */
+    float g[FXS_MAXDD][3];      /* DDSet.u / DDSet.lam: ENU, cycles per metre; needs |g| < 16 / baseline_m (int32
+                                   range; physically |g| <= 2 / 0.19 m, 9.4 cycles over 0.893 m) */
     double phi[FXS_MAXDD];      /* DDSet.phi, cycles; only the fractional part is used */
 } fxs_epoch_t;
 
@@ -25,8 +26,10 @@ typedef struct {
     double baseline_m;          /* Config.baseline_m */
     int min_dd;                 /* Config.min_dd */
     double stack_spread_deg;    /* Config.stack_spread_deg */
-    float sin_az[FXS_NAZ], cos_az[FXS_NAZ];
+    int32_t sin_az[FXS_NAZ], cos_az[FXS_NAZ];     /* Q14 */
     int32_t cos_t[FXS_NTILT], sin_t[FXS_NTILT];   /* Q14 */
+    double sin_azd[FXS_NAZ], cos_azd[FXS_NAZ], sin_td[FXS_NTILT], cos_td[FXS_NTILT];
+    double cos_far;             /* cos(2 grid steps + 1e-6 deg): runner-ups must be farther than this */
 } fxs_cfg_t;
 
 typedef struct {
