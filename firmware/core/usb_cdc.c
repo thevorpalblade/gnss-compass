@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "sys.h"
 #include "tusb.h"
 
 void usb_init(void) { tud_init(0); }
@@ -30,4 +31,11 @@ void usb_log(const char *fmt, ...) {
         tud_cdc_n_write(0, buf, (uint32_t)n);
         tud_cdc_n_write_flush(0);
     }
+}
+
+/* The "1200-baud touch" on the log port (interface 0) reboots into the USB bootloader, as the SDK's stdio_usb does:
+ * `stty -F /dev/serial/by-id/usb-gps_compass_GNSS_relay_<serial>-if00 1200` (scripts/flash_firmware.sh). The
+ * receiver ports ignore the line coding, so a 1200-baud open there does nothing. */
+void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const *coding) {
+    if (itf == 0 && coding->bit_rate == 1200) sys_bootsel();
 }

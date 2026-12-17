@@ -39,8 +39,10 @@ Source in `firmware/` (spec: `docs/superpowers/specs/2026-12-10-pico-relay-desig
 - Build: `scripts/build_firmware.sh` (fetches Pico SDK 2.3.1 into `third_party/` on first use, and builds its own
   picotool if none is installed). Needs `firmware/secrets.h`: copy `secrets.example.h` and fill in up to 4 WiFi
   networks and the country (`CYW43_COUNTRY_SWEDEN` here). It's gitignored.
-- Flash: hold BOOTSEL while plugging in, or send `bootsel` to port 2100, then copy
-  `build/firmware/gnss_relay.uf2` onto `RPI-RP2`.
+- Flash: `scripts/flash_firmware.sh [image.uf2]` (default `build/firmware/gnss_relay.uf2`). It opens the relay's
+  log port at 1200 baud, which reboots it into the bootloader (since 2026-12-17; older images need the button),
+  then loads the image with picotool. By hand: hold BOOTSEL while plugging in, send `bootsel` to port 2100, or
+  `stty -F <log port> 1200`, then copy the `.uf2` onto `RPI-RP2`.
 - Network: TCP 2101 base, 2102 rover (up to 3 clients each, two-way), 2100 status (`status`, `bootsel`,
   `reboot`). Hostname `gnss-compass.local` via mDNS.
 - This laptop has no `.local` resolver (no avahi/nss-mdns), so use the relay's IP; the `status` line shows it,
