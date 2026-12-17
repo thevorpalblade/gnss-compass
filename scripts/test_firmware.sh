@@ -13,6 +13,9 @@ cc "${CFLAGS[@]}" -DVECTORS="\"$ROOT/tests/vectors\"" "$A/rawimu.c" "$A/ahrs.c" 
 F="$ROOT/firmware/fusion"
 cc "${CFLAGS[@]}" -I"$F" -DVECTORS="\"$ROOT/tests/vectors\"" "$F/fx_search.c" "$ROOT/firmware/tests/test_search.c" \
    -lm -o "$OUT/test_search"
+cc "${CFLAGS[@]}" -I"$F" -DVECTORS="\"$ROOT/tests/vectors\"" "$F/fx_search.c" "$F/fx_lsq.c" "$F/fx_track.c" \
+   "$F/fx_solver.c" "$ROOT/firmware/tests/test_solver.c" -lm -o "$OUT/test_solver"
 "$OUT/test_core"
 "$OUT/test_imu"
 "$OUT/test_search"
+"$OUT/test_solver"

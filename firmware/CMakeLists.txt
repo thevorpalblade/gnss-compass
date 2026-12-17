@@ -46,7 +46,8 @@ pico_add_extra_outputs(gnss_relay)
 # Heading solver experiment (docs/superpowers/specs/2026-12-17-pico-fusion-design.md): pure-C sources, also
 # built by the host tests.
 add_library(fx_fusion INTERFACE)
-target_sources(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_search.c)
+target_sources(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_search.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_lsq.c
+  ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_track.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_solver.c)
 target_include_directories(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion)
 target_compile_definitions(fx_fusion INTERFACE FX_ON_PICO=1)
 
