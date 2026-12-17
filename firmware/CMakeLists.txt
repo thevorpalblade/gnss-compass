@@ -43,6 +43,20 @@ pico_enable_stdio_usb(gnss_relay 0)
 pico_enable_stdio_uart(gnss_relay 0)
 pico_add_extra_outputs(gnss_relay)
 
+# Heading solver experiment (docs/superpowers/specs/2026-12-17-pico-fusion-design.md): pure-C sources, also
+# built by the host tests.
+add_library(fx_fusion INTERFACE)
+target_sources(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_search.c)
+target_include_directories(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion)
+target_compile_definitions(fx_fusion INTERFACE FX_ON_PICO=1)
+
+add_executable(search_bench apps/search_bench/main.c)
+target_link_libraries(search_bench fx_fusion pico_stdlib)
+pico_enable_stdio_usb(search_bench 1)
+pico_enable_stdio_uart(search_bench 0)
+pico_add_extra_outputs(search_bench)
+
 # Strict warnings for our own sources only (SDK sources are compiled into the same target).
-file(GLOB FW_OWN_SOURCES ${CMAKE_CURRENT_LIST_DIR}/core/*.c ${CMAKE_CURRENT_LIST_DIR}/apps/*/*.c)
+file(GLOB FW_OWN_SOURCES ${CMAKE_CURRENT_LIST_DIR}/core/*.c ${CMAKE_CURRENT_LIST_DIR}/apps/*/*.c
+     ${CMAKE_CURRENT_LIST_DIR}/fusion/*.c)
 set_source_files_properties(${FW_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")

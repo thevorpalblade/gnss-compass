@@ -4,7 +4,7 @@
 #include <stdlib.h>
 
 #ifdef FX_ON_PICO
-#define FX_HOT __attribute__((section(".time_critical.fx_search")))   /* run from RAM, not XIP flash */
+#define FX_HOT __attribute__((noinline, section(".time_critical.fx_search")))   /* RAM, not XIP flash */
 #else
 #define FX_HOT
 #endif
@@ -14,8 +14,7 @@
 #define MASK (ONE - 1)
 #define HALF (ONE / 2)
 
-static uint16_t cur[FXS_NCELL];              /* one epoch's mean-square residual */
-static uint32_t sum[FXS_NCELL];              /* the stack's sum of them */
+static uint32_t sum[FXS_NCELL];              /* the stack's sum of per-epoch mean-square residuals */
 static int16_t ptab[FXS_MAXDD][FXS_NAZ];     /* L (gE sinA + gN cosA), 1/ONE cycle */
 static uint8_t minbits[(FXS_NCELL + 7) / 8];
 
@@ -53,8 +52,10 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
     for (int t = 0; t < FXS_NTILT; t++) mt[t] = fabs(FXS_TILT0_DEG + t * FXS_STEP_DEG - w->tilt) <= w->ht;
 }
 
-/* One epoch's mean-square fractional residual into cur; returns the cell of its minimum inside the window. */
-static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt) {
+/* One epoch's mean-square fractional residual, added to sum (or replacing it when first); returns the cell of its
+ * own minimum inside the window. */
+static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt,
+                                int first) {
     int32_t ph[FXS_MAXDD], gu[FXS_MAXDD];
     int n = e->n;
     float s = (float)(c->baseline_m * ONE);
@@ -77,8 +78,8 @@ static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const 
                 acc += (uint32_t)(r * r);
             }
             int cell = a * FXS_NTILT + t;
-            uint16_t m = n ? (uint16_t)(acc / (uint32_t)n) : 0;
-            cur[cell] = m;
+            uint32_t m = n ? acc / (uint32_t)n : 0;
+            sum[cell] = first ? m : sum[cell] + m;
             if (maz[a] && mt[t] && m < bv) {
                 bv = m;
                 best = cell;
@@ -139,10 +140,7 @@ void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, cons
         for (int t = 0; t < FXS_NTILT; t++) mt[t] = 1;
     }
     int bests[FXS_MAXSTACK];
-    for (int i = 0; i < n; i++) {
-        bests[i] = epoch_surface(c, stack[i], maz, mt) / FXS_NTILT;
-        for (int j = 0; j < FXS_NCELL; j++) sum[j] = (i ? sum[j] : 0) + cur[j];
-    }
+    for (int i = 0; i < n; i++) bests[i] = epoch_surface(c, stack[i], maz, mt, i == 0) / FXS_NTILT;
     /* stacking while the best azimuths disagree (turning) smears the surface: use the current epoch alone */
     int spread = 0;
     for (int i = 0; i < n; i++)
@@ -152,7 +150,7 @@ void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, cons
             if (d > spread) spread = d;
         }
     if (n > 1 && spread * FXS_STEP_DEG > c->stack_spread_deg)
-        for (int j = 0; j < FXS_NCELL; j++) sum[j] = cur[j];
+        epoch_surface(c, stack[n - 1], maz, mt, 1);     /* rare: recomputing beats keeping a copy (10.6 KB) */
 
     find_minima(maz, mt);
     int b1 = -1;

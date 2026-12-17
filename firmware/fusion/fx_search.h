@@ -1,6 +1,6 @@
 /* Fixed-point code-free sphere search: the ranking of compass/search.py (rank) in integer arithmetic.
  * Design: docs/superpowers/specs/2026-12-17-pico-fusion-design.md. Pure C (no Pico SDK): the host tests build it.
- * Not reentrant: fxs_search() works in static scratch (about 32 KB). */
+ * Not reentrant: fxs_search() works in static scratch (about 36 KB). */
 #ifndef FX_SEARCH_H
 #define FX_SEARCH_H
 
