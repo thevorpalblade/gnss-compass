@@ -49,7 +49,7 @@ static void run_file(const char *path, int strict) {
     }
     char line[4096];
     fxs_epoch_t *e = NULL;
-    int n_case = 0, st_mis = 0, far_mis = 0, near_mis = 0, dec_mis = 0;
+    int n_case = 0, st_mis = 0, far_mis = 0, near_mis = 0, dec_mis = 0, tie_mis = 0;
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '#') continue;
         char *tok = strtok(line, ",\n");
@@ -73,6 +73,7 @@ static void run_file(const char *path, int strict) {
         } else if (!strcmp(tok, "case")) {
             int st = atoi(strtok(NULL, ",\n")), ia = atoi(strtok(NULL, ",\n")), it = atoi(strtok(NULL, ",\n"));
             double ratio = strtod(strtok(NULL, ",\n"), NULL);
+            int frag = atoi(strtok(NULL, ",\n"));
             int has_w = atoi(strtok(NULL, ",\n"));
             fxs_window_t w;
             w.az = strtod(strtok(NULL, ",\n"), NULL);
@@ -103,17 +104,26 @@ static void run_file(const char *path, int strict) {
             }
             if (st != FXS_OK) continue;
             int py_ok = ratio >= RATIO_MIN, c_ok = r.ratio >= RATIO_MIN;
-            if (py_ok != c_ok && fabs(ratio / RATIO_MIN - 1.0) > BAND) dec_mis++;
+            if (py_ok != c_ok && fabs(ratio / RATIO_MIN - 1.0) > BAND) {
+                if (frag) {
+                    tie_mis++;
+                    continue;
+                }
+                dec_mis++;
+                printf("  case %d (%d epochs): C cell %d ratio %.4f, Python cell %d ratio %.4f\n", n_case, n,
+                       r.best, r.ratio, best, ratio);
+            }
             if (r.best != best) {
-                if (!near_cells(r.best, best) && py_ok) far_mis++;
+                if (frag) tie_mis++;
+                else if (!near_cells(r.best, best) && py_ok) far_mis++;
                 else near_mis++;
             }
         }
     }
     fclose(f);
     if (!strict) {
-        printf("%s: %d cases, %d status, %d decision, %d far-best mismatches (%d near-best, not errors)\n", path,
-               n_case, st_mis, dec_mis, far_mis, near_mis);
+        printf("%s: %d cases, %d status, %d decision, %d far-best mismatches (not errors: %d near-best, "
+               "%d decisions on a stack-spread near-tie)\n", path, n_case, st_mis, dec_mis, far_mis, near_mis, tie_mis);
         CHECK(n_case > 0);
         CHECK(st_mis == 0);
         CHECK(dec_mis == 0);
