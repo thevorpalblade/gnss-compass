@@ -72,7 +72,7 @@ def test_rank_two_steps_is_not_far():
 
 
 def test_rank_window_without_cells_is_none():
-    s = np.ones(GRID.shape)
+    s = np.ones(len(GRID.B))       # surfaces are flat, as surface() returns them
     assert rank([s], CFG, GRID, (1.25, 0.0, 0.5, 6.0)) is None
 ```
 

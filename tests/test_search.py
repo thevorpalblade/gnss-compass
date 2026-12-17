@@ -79,3 +79,28 @@ def test_stack_spread_rule_falls_back_to_last_epoch():
     res, single = search(st, CFG, GRID), search(st[-1:], CFG, GRID)
     assert res.ratio == single.ratio
     assert geo.angdiff(geo.azimuth_deg(res.fit.b), 250.0) < 0.5
+
+
+from compass.search import rank  # noqa: E402
+
+
+def test_rank_matches_search():
+    res, dd = run(91.3, 20.0, 0.03)
+    r = rank([surface(dd, GRID)], CFG, GRID)
+    b1 = GRID.B[np.ravel_multi_index(r.i1, GRID.shape)]
+    N = np.round(dd.phi - dd.u @ b1 / dd.lam)
+    assert np.array_equal(N, res.N) and r.ratio == res.ratio
+
+
+def test_rank_two_steps_is_not_far():
+    s = np.ones(GRID.shape)
+    s[10, 10] = 0.1
+    s[10, 12] = 0.2        # exactly 2 grid steps (5 deg) away in tilt: not a separate solution
+    s[40, 10] = 0.4
+    r = rank([s ** 2], CFG, GRID)
+    assert r.i1 == (10, 10) and abs(r.s2 - 0.4) < 1e-12 and abs(r.ratio - 4.0) < 1e-9
+
+
+def test_rank_window_without_cells_is_none():
+    s = np.ones(len(GRID.B))       # surfaces are flat, as surface() returns them
+    assert rank([s], CFG, GRID, (1.25, 0.0, 0.5, 6.0)) is None

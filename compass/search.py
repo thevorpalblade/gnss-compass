@@ -73,14 +73,17 @@ def window_mask(grid, window) -> np.ndarray:
     return np.outer(da, np.abs(grid.tilt - tl) <= ht).ravel()
 
 
-def search(stack, cfg, grid, window=None) -> SearchResult:
-    """window: optional (az, tilt, half-width az, half-width tilt) in degrees; only candidates inside it
-    are considered, and the ratio test is among them."""
-    dd = stack[-1][0]
-    systems = sorted(set(dd.sys))
-    if len(dd) < cfg.min_dd:
-        return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["count"])
-    surfs = [s for _, s in stack]
+@dataclass
+class Rank:
+    i1: tuple               # (azimuth index, tilt index) of the best candidate
+    s1: float               # its rms fractional residual, cycles
+    s2: float | None        # the best local minimum more than 2 grid steps from it, or None
+    ratio: float            # s2 / s1 (inf without s2)
+
+
+def rank(surfs, cfg, grid, window=None) -> Rank | None:
+    """The stacked surface's best candidate and its ratio; None when the window leaves no candidate.
+    firmware/fusion/fx_search.c implements the same ranking."""
     if window is not None:
         m = window_mask(grid, window)
         surfs = [np.where(m, s, np.inf) for s in surfs]
@@ -92,17 +95,30 @@ def search(stack, cfg, grid, window=None) -> SearchResult:
     mins = minima(s)
     mins = mins[np.isfinite(s[mins[:, 0], mins[:, 1]])]
     if len(mins) == 0:
-        return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["window"])
-    i1 = tuple(mins[0])
+        return None
+    i1 = (int(mins[0][0]), int(mins[0][1]))
     b1 = grid.B[np.ravel_multi_index(i1, grid.shape)]
     s1, s2 = float(s[i1]), None
     for m in mins[1:]:
         bm = grid.B[np.ravel_multi_index(tuple(m), grid.shape)]
-        if _angle(b1, bm) > 2 * cfg.grid_step_deg:
+        if _angle(b1, bm) > 2 * cfg.grid_step_deg + 1e-6:     # margin: exactly 2 steps is not far
             s2 = float(s[tuple(m)])
             break
-    ratio = float("inf") if s2 is None else s2 / max(s1, 1e-9)
-    b, fit, N = b1, None, None
+    return Rank(i1, s1, s2, float("inf") if s2 is None else s2 / max(s1, 1e-9))
+
+
+def search(stack, cfg, grid, window=None) -> SearchResult:
+    """window: optional (az, tilt, half-width az, half-width tilt) in degrees; only candidates inside it
+    are considered, and the ratio test is among them."""
+    dd = stack[-1][0]
+    systems = sorted(set(dd.sys))
+    if len(dd) < cfg.min_dd:
+        return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["count"])
+    r = rank([s for _, s in stack], cfg, grid, window)
+    if r is None:
+        return SearchResult(False, n_dd=len(dd), systems=systems, reasons=["window"])
+    ratio = r.ratio
+    b, fit, N = grid.B[np.ravel_multi_index(r.i1, grid.shape)], None, None
     for _ in range(2):
         N = np.round(dd.phi - dd.u @ b / dd.lam)
         fit = solve_baseline(dd.u, dd.lam, dd.phi - N, cfg.baseline_m, cfg.sigma_phase_cyc,
