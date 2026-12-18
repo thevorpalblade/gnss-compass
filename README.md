@@ -64,6 +64,13 @@ scripts/flash_firmware.sh build/firmware/gnss_relay.uf2
 # on the recordings, and its timing on the Pico (scripts/test_firmware.sh covers the synthetic streams)
 .venv/bin/python -m pytest tests/test_fx_search.py tests/test_fx_solver.py -v -s -p no:asyncio
 scripts/flash_firmware.sh build/firmware/search_bench.uf2   # then read its USB serial port; flash gnss_relay.uf2 back
+.venv/bin/python -m pytest tests/test_fx_chain.py -v -s -p no:asyncio   # the whole C chain against the truth
+
+# The heading on the relay itself (core 1): its status, and a capture to compare with a host replay
+printf 'compass\n' | nc -q 2 RELAY_IP 2100
+tools/capture.py build/pico-run 600 --base tcp://RELAY_IP:2101 --rover tcp://RELAY_IP:2102 \
+    --imu tcp://RELAY_IP:2103 --sk tcp://RELAY_IP:2104
+tools/compare_pico.py build/pico-run
 
 # Check one receiver: firmware, MSM7 enable, RTCM summary
 tools/msm_probe.py /dev/ttyACM2 20

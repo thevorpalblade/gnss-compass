@@ -67,6 +67,12 @@ Source in `firmware/` (spec: `docs/superpowers/specs/2026-12-10-pico-relay-desig
 - Put the sensor on a 10–20 cm lead, fixed down, away from the Pico's WiFi end and from iron or electrics.
 - Ports: TCP 2103 raw IMU frames (decoder: `compass/imu/frames.py`), TCP 2104 SignalK deltas (one JSON per line,
   `$source` `gnss-relay.imu`). In SignalK add a data connection of type "Signal K", TCP, relay IP, port 2104.
+- The relay also computes the GNSS + gyro heading itself, on its second core (the C port of the Python solver and
+  fusion, `firmware/fusion/`, `apps/gnss_relay/compass_core.c`): `navigation.headingTrue` on port 2104 with `$source`
+  `gnss-relay.compass` (the Pi service's is `gnss-compass`), the fused heading at 10 Hz once the filter has one, the
+  solver's alone before that. Status: `compass` on 2100, and the USB log once a minute (core 1's state, step times,
+  queue, stack and heap use). The mount is compile-time for now, in `firmware/config.h`: `COMPASS_STARBOARD`
+  (rover antenna on the starboard side), `COMPASS_BASELINE_M`, `COMPASS_HEADING_OFFSET_DEG`.
 - Status commands on 2100: `imu`; `orient <axis>=<dir> <axis>=<dir>` (dir fwd/aft/stbd/port/up/down, e.g.
   `x=fwd z=down` for chips facing down with the X arrow forward); `level` (keep still 10 s; refuses more than
   20°, which means `orient` is wrong); `magcal swing` (turn slowly through 1¼ turns); `magcal reset`;
