@@ -24,6 +24,7 @@ struct fx_compass {
     fx_solver_t solver;
     fx_solution_fn on_solution;
     void *ctx;
+    const fx_aid_t *aid;                 /* the gyro aid (fxu_aid), or NULL: unaided */
 };
 
 void fx_compass_init(fx_compass_t *c, const fx_cfg_t *cfg, fx_solution_fn fn, void *ctx);

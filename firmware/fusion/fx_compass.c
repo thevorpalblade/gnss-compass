@@ -1,4 +1,4 @@
-/* The unaided pipeline from raw bytes. */
+/* The pipeline from raw bytes, aided when c->aid is set. */
 #include "fx_compass.h"
 
 #include <string.h>
@@ -34,7 +34,7 @@ void fx_compass_step(fx_compass_t *c, const fx_epoch_t *base, const fx_epoch_t *
         fx_form_dd(base, rover, &c->geom, &c->dd_cfg, &slips, &c->dd);
         dd = &c->dd;
     }
-    fx_solver_step(&c->solver, base->tow_ms, dd, &c->sol);
+    fx_solver_step(&c->solver, base->tow_ms, dd, c->aid, &c->sol);
     if (c->on_solution) c->on_solution(c->ctx, c, dd, &c->sol);
 }
 

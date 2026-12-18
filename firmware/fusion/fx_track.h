@@ -1,5 +1,5 @@
-/* compass.track.Tracker (without the gyro prediction): fixed-integer baseline per epoch, slip detection
- * (receiver lock flags, geometry-free jumps, residuals) and repair by rounding. */
+/* compass.track.Tracker: fixed-integer baseline per epoch, slip detection (receiver lock flags, geometry-free
+ * jumps, residuals, and with a usable gyro prediction the per-epoch check against it) and repair by rounding. */
 #ifndef FX_TRACK_H
 #define FX_TRACK_H
 
@@ -8,6 +8,12 @@
 #include "fx_lsq.h"
 
 #define FXT_MAXN 160             /* carried integers, one per (system, frequency, satellite) */
+
+typedef struct {                           /* compass.fusion.aid.Prediction */
+    double b_enu[3];                       /* unit baseline direction at the epoch, ENU */
+    double az_deg, tilt_deg, sig_az_deg, sig_tilt_deg;
+    int usable;
+} fx_pred_t;
 
 typedef struct {
     char sys;
@@ -31,6 +37,7 @@ typedef struct {
     int n_slipped, n_refixed;
     fx_sat_t slipped[FXT_MAXN], refixed[FXS_MAXDD];
     char reason[48];             /* "few", or validate.check's reasons joined by ',' */
+    int aid_mismatch;            /* the prediction disagreed with most carried integers and was ignored */
 } fxt_result_t;
 
 typedef struct {
@@ -48,7 +55,10 @@ typedef struct {
 void fxt_init(fxt_t *t, const fx_cfg_t *cfg);
 void fxt_reset(fxt_t *t);
 void fxt_start(fxt_t *t, const fxd_t *dd, const int32_t *N);            /* Tracker.init */
-void fxt_step(fxt_t *t, const fxd_t *dd, fxt_result_t *out);           /* Tracker.step(dd, pred=None) */
+/* Tracker.step(dd, pred): pred NULL, or a usable prediction for the per-epoch slip check */
+void fxt_step(fxt_t *t, const fxd_t *dd, const fx_pred_t *pred, fxt_result_t *out);
+/* compass.fusion.aid._threshold: allowed |phase - predicted| in cycles for a double difference of wavelength lam */
+double fxt_aid_threshold(const fx_cfg_t *c, const fx_pred_t *pred, double lam);
 /* compass.validate.check; reasons joined by sep into out */
 void fxt_check(const fx_cfg_t *c, const fxl_fit_t *fit, const char *systems, int min_dd, char sep, char *out,
                int cap);

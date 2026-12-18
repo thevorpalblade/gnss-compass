@@ -47,10 +47,24 @@ typedef struct {
     double ratio;               /* sqrt(s2 / s1), as SearchResult.ratio; INFINITY without s2 */
 } fxs_result_t;
 
+/* An older epoch's candidates turned with the gyro (compass.fusion.aid.StackAid.rotate): candidate U at the current
+ * epoch -> Rz(d) M Rz(-d) U at that epoch (NED), d = U's azimuth - u1's. For a grid cell (A, T) that is
+ * cosT Rz(A - a1) mh + sinT Rz(A - a1) mv with mh = M (cos a1, sin a1, 0), mv = M (0, 0, -1): two fixed vectors
+ * turned per azimuth (fxs_make_rot). */
+typedef struct {
+    double mh[3], mv[3];        /* NED */
+    double c1, s1;              /* cos, sin of u1's azimuth */
+} fxs_rot_t;
+
+void fxs_make_rot(const double M[3][3], const double u1[3], fxs_rot_t *r);
+
 void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_spread_deg);
 /* stack: oldest first, the last epoch is the current one; win may be NULL. */
 void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, const fxs_window_t *win,
                 fxs_result_t *out);
+/* the same with rot[i] (NULL: as is) for each stacked epoch; rot may be NULL */
+void fxs_search_rot(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, const fxs_rot_t *const *rot, int n,
+                    const fxs_window_t *win, fxs_result_t *out);
 void fxs_cell_unit(int cell, double u[3]);   /* the cell's unit baseline, ENU */
 
 #endif

@@ -25,6 +25,8 @@ static int fails, checks;
     } while (0)
 
 static fxs_cfg_t cfg;
+static fxs_rot_t rots[FXS_MAXSTACK];
+static int has_rot[FXS_MAXSTACK];
 static fxs_epoch_t *eps;
 static int n_eps, cap_eps;
 
@@ -70,6 +72,13 @@ static void run_file(const char *path, int strict) {
         } else if (!strcmp(tok, "row")) {
             for (int j = 0; j < 3; j++) e->g[e->n][j] = strtof(strtok(NULL, ",\n"), NULL);
             e->phi[e->n++] = strtod(strtok(NULL, ",\n"), NULL);
+        } else if (!strcmp(tok, "rot")) {         /* the next case's stacked epoch k is gyro-rotated */
+            int k = atoi(strtok(NULL, ",\n"));
+            double M[3][3], u1[3];
+            for (int i = 0; i < 9; i++) M[i / 3][i % 3] = strtod(strtok(NULL, ",\n"), NULL);
+            for (int i = 0; i < 3; i++) u1[i] = strtod(strtok(NULL, ",\n"), NULL);
+            fxs_make_rot(M, u1, &rots[k]);
+            has_rot[k] = 1;
         } else if (!strcmp(tok, "case")) {
             int st = atoi(strtok(NULL, ",\n")), ia = atoi(strtok(NULL, ",\n")), it = atoi(strtok(NULL, ",\n"));
             double ratio = strtod(strtok(NULL, ",\n"), NULL);
@@ -84,7 +93,10 @@ static void run_file(const char *path, int strict) {
             const fxs_epoch_t *stack[FXS_MAXSTACK];
             for (int k = 0; k < n; k++) stack[k] = &eps[atoi(strtok(NULL, ",\n"))];
             fxs_result_t r;
-            fxs_search(&cfg, stack, n, has_w ? &w : NULL, &r);
+            const fxs_rot_t *rp[FXS_MAXSTACK];
+            for (int k = 0; k < n; k++) rp[k] = has_rot[k] ? &rots[k] : NULL;
+            fxs_search_rot(&cfg, stack, rp, n, has_w ? &w : NULL, &r);
+            memset(has_rot, 0, sizeof has_rot);
             n_case++;
             int best = st == FXS_OK ? ia * FXS_NTILT + it : -1;
             if (strict) {
@@ -129,7 +141,7 @@ static void run_file(const char *path, int strict) {
         CHECK(dec_mis == 0);
         CHECK(far_mis == 0);
     } else {
-        CHECK(n_case == 26);
+        CHECK(n_case == 31);
     }
 }
 

@@ -18,6 +18,8 @@ typedef struct {
     double hold_timeout_s;
     int xcheck_every;
     double xcheck_ratio, xcheck_deg;
+    /* gyro aid: used only when the solver is given an aid with a usable prediction */
+    double aid_window_deg, aid_window_tilt_deg, aid_window_sigmas, aid_screen_sigmas, aid_confirm_s;
     int rover_side;              /* FX_MOUNT_*: Config.rover_side None / "port" / "starboard" */
     double heading_offset_deg;
 } fx_cfg_t;

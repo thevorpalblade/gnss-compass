@@ -14,6 +14,7 @@ for p in (ROOT, ROOT / "tests"):
         sys.path.insert(0, str(p))
 import synth  # noqa: E402
 from compass import geo, io, search, solver  # noqa: E402
+from compass.fusion import aid  # noqa: E402
 from compass.config import Config  # noqa: E402
 from compass.epochs import form_dd  # noqa: E402
 from compass.orbits import EphStore  # noqa: E402
@@ -40,11 +41,34 @@ def fragile(surfs, window) -> bool:
     return len(spreads) > 1
 
 
-def expected(dds, window):
-    """(status, ia, it, ratio, fragile) as compass.search.rank decides."""
+class _Rotation:
+    """Stands in for the filter behind compass.fusion.aid.StackAid: relative_world returns a given (M, u1)."""
+    state = "off"
+
+    def __init__(self, M, u1):
+        self.M, self.u1 = np.asarray(M, float), np.asarray(u1, float)
+
+    def abs_time(self, tow_ms):
+        return tow_ms / 1000.0
+
+    def relative_world(self, t0, t1):
+        return self.M, self.u1
+
+
+def rotated_grid(M, u1):
+    """The grid's candidates turned as StackAid.rotate turns them for an older epoch."""
+    a = aid.StackAid(_Rotation(M, u1))
+    a.ready = lambda: True
+    return a.rotate(0, 0, GRID.B)
+
+
+def expected(dds, window, rots=None):
+    """(status, ia, it, ratio, fragile) as compass.search.rank decides; rots[k]: (M, u1) or None per epoch."""
     if len(dds[-1]) < CFG.min_dd:
         return COUNT, -1, -1, 0.0, 0
-    surfs = [search.surface(d, GRID) for d in dds]
+    rots = rots or [None] * len(dds)
+    surfs = [search.surface(d, GRID) if r is None else search.surface_b(d, rotated_grid(*r))
+             for d, r in zip(dds, rots)]
     r = search.rank(surfs, CFG, GRID, window)
     if r is None:
         return WINDOW, -1, -1, 0.0, 0
@@ -67,9 +91,12 @@ class Writer:
             self.f.write("row,%.9g,%.9g,%.9g,%.17g\n" % (*g[i], dd.phi[i] - math.floor(dd.phi[i])))
         return k
 
-    def case(self, dds, window=None):
+    def case(self, dds, window=None, rots=None):
         ids = [self.epoch(d) for d in dds]
-        status, ia, it, ratio, frag = expected(dds, window)
+        for k, r in enumerate(rots or []):
+            if r is not None:
+                self.f.write("rot,%d," % k + ",".join("%.17g" % x for x in (*np.ravel(r[0]), *r[1])) + "\n")
+        status, ia, it, ratio, frag = expected(dds, window, rots)
         w = (1, *window) if window is not None else (0, 0.0, 0.0, 0.0, 0.0)
         self.f.write("case,%d,%d,%d,%.17g,%d,%d,%.17g,%.17g,%.17g,%.17g,%d,%s\n"
                      % (status, ia, it, ratio, frag, *w, len(ids), ",".join(map(str, ids))))
@@ -85,6 +112,37 @@ def synth_stack(az, tilt, noise, seed, n=1, n_per_sys=6, az_step=0.0, systems="G
     return out
 
 
+def _rz(a_deg):
+    """Rotation about NED down by a_deg (an azimuth turn)."""
+    c, s = math.cos(math.radians(a_deg)), math.sin(math.radians(a_deg))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _rx(a_deg):
+    c, s = math.cos(math.radians(a_deg)), math.sin(math.radians(a_deg))
+    return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+
+
+def rotated_stack(az, tilt, turn, heel, noise, seed, n=5, n_per_sys=5, heading_err=0.0):
+    """A boat turning `turn` deg and rolling by up to `heel` deg per epoch: n epochs whose true baselines are
+    W_k b_now (NED), with the rotations (W_k, u1) the gyro would give; u1 is the filter's baseline now, off by
+    heading_err in azimuth (the rotation must not depend on it)."""
+    sk = synth.sky(n_per_sys, seed)
+    b_now = synth.unit(az, tilt)
+    ned = np.array([b_now[1], b_now[0], -b_now[2]])
+    u1 = _rz(heading_err) @ ned
+    dds, rots = [], []
+    for k in range(n):
+        back = n - 1 - k
+        W = _rz(-turn * back) @ _rx(heel * math.sin(1.3 * back))
+        bk = W @ ned
+        b_enu = CFG.baseline_m * np.array([bk[1], bk[0], -bk[2]])
+        eb, er, g = synth.epochs(b_enu, sk, 1000 * (k + 1), noise, seed + k)
+        dds.append(form_dd(eb, er, g, CFG))
+        rots.append(None if back == 0 else (W, u1))
+    return dds, rots
+
+
 def synthetic(w):
     for az, tilt in [(352.7, -6.0), (180.0, 0.0), (91.3, 20.0), (1.25, 44.0), (237.4, -38.0)]:
         for noise in (0.0, 0.03, 0.08):
@@ -97,6 +155,13 @@ def synthetic(w):
     w.case(dd, (213.4, 3.0, 3.0, 6.0))                               # window elsewhere: its own best
     w.case(dd, (1.25, 0.0, 0.5, 6.0))                                # no grid azimuth inside: WINDOW
     w.case(synth_stack(50.0, 0.0, 0.0, 1, n_per_sys=3, systems="G"))  # 4 rows: COUNT
+    # gyro-rotated stacks: turning and rolling between epochs, the filter's heading right or 8 deg off
+    for k, (az, tilt, turn, heel, err) in enumerate([(10.0, 0.0, 15.0, 0.0, 0.0), (200.0, 5.0, -8.0, 6.0, 0.0),
+                                                     (77.0, -10.0, 4.0, 10.0, 8.0), (300.0, 20.0, 12.0, 3.0, -8.0)]):
+        dds, rots = rotated_stack(az, tilt, turn, heel, 0.06, 20 + k, heading_err=err)
+        w.case(dds, None, rots)
+    dds, rots = rotated_stack(140.0, 2.0, 6.0, 4.0, 0.06, 30)
+    w.case(dds, (140.0, 2.0, 3.0, 6.0), rots)                         # rotated and windowed
 
 
 def dataset(w, path, max_epochs=None):

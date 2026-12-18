@@ -1,6 +1,7 @@
-/* Times fx_search on the Pico (the current epoch alone and a stack of five), the C solver over a synthetic 15-epoch
- * scenario (search, fix, track), and the whole pipeline from raw bytes (fx_compass) over the synthetic receiver
- * pair in tests/vectors/stream_synth (40 epochs), printed over USB serial every 2 s.
+/* Times fx_search on the Pico (the current epoch alone, a stack of five, and a stack of five with four gyro-rotated
+ * epochs), the C solver over a synthetic 15-epoch scenario (search, fix, track), the whole pipeline from raw bytes
+ * (fx_compass) over the synthetic receiver pair in tests/vectors/stream_synth (40 epochs), and the filter and fusion
+ * (fx_fusion) on a simulated turning boat, printed over USB serial every 2 s.
  * Flash build/firmware/search_bench.uf2 (scripts/flash_firmware.sh); read its USB serial port. */
 #include <math.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 
 #include "bench_case.h"
 #include "fx_compass.h"
+#include "fx_fusion.h"
 #include "fx_search.h"
 #include "fx_solver.h"
 #include "solver_case.h"
@@ -35,6 +37,90 @@ static void run(const char *what, int n, int expected) {
            (unsigned long)hi, (int)r.status, r.best, expected, r.ratio);
 }
 
+/* the same stack with its four older epochs rotated by the identity: the rotated path must find the same cell */
+static void run_rot(void) {
+    const fxs_epoch_t *stack[FXS_MAXSTACK];
+    const fxs_rot_t *rot[FXS_MAXSTACK];
+    static fxs_rot_t rots[FXS_MAXSTACK];
+    const double I[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, u1[3] = {0.6, 0.8, 0.0};
+    for (int i = 0; i < BENCH_N; i++) {
+        stack[i] = &bench_epochs[i];
+        fxs_make_rot(I, u1, &rots[i]);
+        rot[i] = i < BENCH_N - 1 ? &rots[i] : NULL;
+    }
+    fxs_result_t r;
+    uint32_t lo = UINT32_MAX, hi = 0;
+    for (int k = 0; k < 5; k++) {
+        uint64_t t0 = time_us_64();
+        fxs_search_rot(&cfg, stack, rot, BENCH_N, NULL, &r);
+        uint32_t dt = (uint32_t)(time_us_64() - t0);
+        if (dt < lo) lo = dt;
+        if (dt > hi) hi = dt;
+    }
+    printf("5 epochs, 4 rotated: %lu..%lu us, status %d, cell %d (expected %d), ratio %.2f\n", (unsigned long)lo,
+           (unsigned long)hi, (int)r.status, r.best, BENCH_BEST5, r.ratio);
+}
+
+/* -- filter and fusion: a boat still for 3 s then turning 2 deg/s, 104 Hz IMU, a fix per second arriving 0.3 s late ------------- */
+static fxu_t fu;
+
+static void run_fusion(void) {
+    const double PI_ = 3.14159265358979323846, rate = 2.0, hdg0 = 30.0;
+    const int64_t t0 = (int64_t)2400 * 604800 * 1000000 + 100 * 1000000LL;   /* GPS week 2400, tow 100 s */
+    const int64_t dt_us = 9615, late_us = 300000, still_us = 3000000;
+    fxf_params_t p;
+    fxf_params_default(&p);
+    fxu_init(&fu, 1, 0.0, 2.0, &p);
+    uint32_t imu_n = 0, imu_sum = 0, imu_max = 0, fix_n = 0, fix_sum = 0, fix_max = 0, aid_n = 0, aid_sum = 0,
+             aid_max = 0;
+    int next_fix = 1, n_rot_ok = 0;
+    for (int64_t t = t0; t < t0 + 60 * 1000000LL; t += dt_us) {
+        double w = t >= t0 + still_us ? rate * PI_ / 180.0 : 0.0;    /* still at first: the filter takes the bias */
+        fx_imu_t s = {t, {0.0, 0.0, w}, {0.0, 0.0, -9.80665}};
+        uint64_t a = time_us_64();
+        fxu_imu(&fu, &s);
+        uint32_t d = (uint32_t)(time_us_64() - a);
+        imu_n++, imu_sum += d;
+        if (d > imu_max) imu_max = d;
+        int64_t ep = t0 + next_fix * 1000000LL;
+        if (t < ep + late_us) continue;
+        int32_t tow_ms = (int32_t)((ep / 1000) % (604800LL * 1000));
+        /* the solver's questions for this epoch: one prediction, four rotations (a stack of five) */
+        a = time_us_64();
+        fx_pred_t pr;
+        fxu_predict(&fu, tow_ms, &pr);
+        for (int k = 1; k <= 4; k++) {
+            double M[3][3], u1[3];
+            n_rot_ok += fxu_rotation(&fu, tow_ms - 1000 * k, tow_ms, M, u1) == 0;
+        }
+        d = (uint32_t)(time_us_64() - a);
+        aid_n++, aid_sum += d;
+        if (d > aid_max) aid_max = d;
+        double hdg = hdg0 + rate * fmax(0.0, (double)(ep - t0 - still_us) / 1e6), az = (hdg + 90.0) * PI_ / 180.0;
+        fx_solution_t sol;
+        memset(&sol, 0, sizeof sol);
+        sol.tow_ms = tow_ms, sol.state = FX_TRACK, sol.has_fix = 1;
+        sol.sigma_heading_deg = sol.sigma_roll_deg = 0.2;
+        sol.baseline[0] = 0.893 * sin(az), sol.baseline[1] = 0.893 * cos(az), sol.baseline[2] = 0.0;
+        a = time_us_64();
+        fxu_on_solution(&fu, &sol);
+        d = (uint32_t)(time_us_64() - a);
+        fix_n++, fix_sum += d;
+        if (d > fix_max) fix_max = d;
+        next_fix++;
+    }
+    double h = 0.0, sg = 0.0, truth = fmod(hdg0 + rate * (60.0 - still_us / 1e6), 360.0);
+    int has = fxu_heading(&fu, &h, &sg);
+    printf("fusion: 60 s, filter state %d, fixes %d accepted %d, rotations %d of %lu, heading %s%.3f (truth %.3f) "
+           "sigma %.3f deg\n", fu.filter.state, fu.counts.fixes, fu.counts.accepted, n_rot_ok,
+           (unsigned long)(4 * aid_n), has ? "" : "none ", h, truth, sg);
+    printf("  per IMU sample mean %lu us worst %lu us (%lu samples, %.1f%% of a core at 104 Hz); per fix mean %lu "
+           "worst %lu us; aid per epoch (predict + 4 rotations) mean %lu worst %lu us\n",
+           (unsigned long)(imu_sum / imu_n), (unsigned long)imu_max, (unsigned long)imu_n,
+           100.0 * (double)imu_sum / (double)imu_n * 104.0 / 1e6, (unsigned long)(fix_sum / fix_n),
+           (unsigned long)fix_max, (unsigned long)(aid_sum / aid_n), (unsigned long)aid_max);
+}
+
 static fx_solver_t solver;
 
 /* The scenario through a fresh solver: each step's time, state and heading against the Python's. */
@@ -49,7 +135,7 @@ static void run_solver(void) {
         fx_solution_t sol;
         int before = solver.state;
         uint64_t t0 = time_us_64();
-        fx_solver_step(&solver, solver_bench_dd[k].tow_ms, &solver_bench_dd[k], &sol);
+        fx_solver_step(&solver, solver_bench_dd[k].tow_ms, &solver_bench_dd[k], NULL, &sol);
         uint32_t dt = (uint32_t)(time_us_64() - t0);
         if (dt > worst[before]) worst[before] = dt;
         total[before] += dt;
@@ -139,7 +225,9 @@ int main(void) {
                bench_epochs[BENCH_N - 1].n);
         run("1 epoch", 1, BENCH_BEST1);
         run("5 epochs", BENCH_N, BENCH_BEST5);
+        run_rot();
         run_solver();
         run_stream();
+        run_fusion();
     }
 }

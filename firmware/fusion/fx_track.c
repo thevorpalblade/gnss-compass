@@ -194,19 +194,51 @@ void fxt_check(const fx_cfg_t *c, const fxl_fit_t *fit, const char *systems, int
     if ((int)strlen(systems) < c->min_systems) add(out, cap, sep, "systems");
 }
 
-void fxt_step(fxt_t *t, const fxd_t *dd, fxt_result_t *o) {
+double fxt_aid_threshold(const fx_cfg_t *c, const fx_pred_t *pred, double lam) {
+    double sig = fmax(pred->sig_az_deg, pred->sig_tilt_deg);
+    double sp = c->baseline_m * (sig * (PI / 180.0)) / lam;
+    return fmax(c->res_slip_cyc, c->aid_screen_sigmas * sqrt(c->sigma_phase_cyc * c->sigma_phase_cyc + sp * sp));
+}
+
+/* Tracker._pred_check with compass.fusion.aid.off_carried: carried integers off the prediction are slips, unless
+ * over a third are off (then the prediction is wrong: 1, and nothing is dropped) */
+static int pred_check(fxt_t *t, const fxd_t *d, const fx_pred_t *pred, fxt_result_t *o) {
+    const fx_cfg_t *c = t->cfg;
+    double b[3];
+    for (int i = 0; i < 3; i++) b[i] = pred->b_enu[i] * c->baseline_m;
+    int rows[FXS_MAXDD], nr = 0, n_bad = 0;
+    uint8_t bad[FXS_MAXDD];
+    for (int k = 0; k < d->n; k++)
+        if (known(t, d, k)) rows[nr++] = k;
+    if (!nr) return 0;
+    for (int i = 0; i < nr; i++) {
+        int k = rows[i];
+        double x = d->phi[k] - (double)carried(t, d, k) -
+                   (d->u[k][0] * b[0] + d->u[k][1] * b[1] + d->u[k][2] * b[2]) / d->lam[k];
+        bad[i] = fabs(x) > fxt_aid_threshold(c, pred, d->lam[k]);
+        n_bad += bad[i];
+    }
+    if (3 * n_bad > nr) return 1;
+    for (int i = 0; i < nr; i++)       /* known() is re-evaluated by drop(): rows were listed first, as in Python */
+        if (bad[i]) drop(t, d, rows[i], o);
+    return 0;
+}
+
+void fxt_step(fxt_t *t, const fxd_t *dd, const fx_pred_t *pred, fxt_result_t *o) {
     const fx_cfg_t *c = t->cfg;
     o->ok = 0;
     o->has_fit = 0;
     o->n_used = 0;
     o->n_slipped = o->n_refixed = 0;
     o->systems[0] = o->reason[0] = 0;
+    o->aid_mismatch = 0;
     for (int k = 0; k < dd->n; k++)
         if (dd->slip[k]) drop(t, dd, k, o);
     gf_check(t, dd, o);
     t->work = *dd;
     fxd_t *d = &t->work;
     rebase(t, d);
+    if (pred) o->aid_mismatch = pred_check(t, d, pred, o);
     int rows[FXS_MAXDD], nr = 0;
     for (int k = 0; k < d->n; k++)
         if (known(t, d, k)) rows[nr++] = k;

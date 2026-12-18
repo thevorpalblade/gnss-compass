@@ -61,7 +61,7 @@ static void test_lsq(void) {
 }
 
 typedef struct {
-    int epochs, mismatches, same_state, both_fix, c_fix, py_fix, hdg_over;
+    int epochs, mismatches, same_state, both_fix, c_fix, py_fix, hdg_over, aided_epochs;
     double max_hdg;
     int n_ch, n_ph, n_truth;
     double (*ch)[2], (*ph)[2];  /* (tow ms, heading) of every fix, C and Python */
@@ -75,7 +75,7 @@ static void run_solver_file(const char *path, int c_search, stats_t *st) {
     static fxd_t dd;
     fx_cfg_t cfg;
     fx_solution_t sol;
-    int has_dd = 0, shown = 0;
+    int has_dd = 0, shown = 0, aided = 0, epoch_unaided = 0;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
         if (line[0] == '#') continue;
@@ -83,10 +83,14 @@ static void run_solver_file(const char *path, int c_search, stats_t *st) {
         if (!strcmp(tag, "scenario")) {
             fx_cfg_default(&cfg);
             fx_solver_init(&s, &cfg);
+            aided = 0;
+        } else if (!strcmp(tag, "aided")) {      /* the scenario's epochs get the replayed aid */
+            aided = 1;
         } else if (!strcmp(tag, "cfg")) {
             char *name = field(&p), *val = field(&p);
             if (!strcmp(name, "hold_timeout_s")) cfg.hold_timeout_s = strtod(val, NULL);
             else if (!strcmp(name, "heading_offset_deg")) cfg.heading_offset_deg = strtod(val, NULL);
+            else if (!strcmp(name, "aid_confirm_s")) cfg.aid_confirm_s = strtod(val, NULL);
             else if (!strcmp(name, "rover_side"))
                 cfg.rover_side = !strcmp(val, "starboard") ? FX_MOUNT_STARBOARD : FX_MOUNT_PORT;
             else {
@@ -99,6 +103,14 @@ static void run_solver_file(const char *path, int c_search, stats_t *st) {
             has_dd = atoi(field(&p)) >= 0;
             dd.n = 0;
             n_ranks = used_ranks = 0;
+            epoch_unaided = 0;
+            aid_epoch_start();
+        } else if (!strcmp(tag, "unaided")) {
+            epoch_unaided = 1;
+        } else if (!strcmp(tag, "pred")) {
+            parse_pred(p);
+        } else if (!strcmp(tag, "rot")) {
+            parse_rot(p);
         } else if (!strcmp(tag, "row")) {
             parse_row(p, &dd, dd.n++);
         } else if (!strcmp(tag, "rank")) {
@@ -108,7 +120,8 @@ static void run_solver_file(const char *path, int c_search, stats_t *st) {
             st->n_truth++;
         } else if (!strcmp(tag, "sol")) {
             if (!c_search) s.search = replay_search;
-            fx_solver_step(&s, dd.tow_ms, has_dd ? &dd : NULL, &sol);
+            fx_solver_step(&s, dd.tow_ms, has_dd ? &dd : NULL, aided && !epoch_unaided ? &replay_aid : NULL, &sol);
+            aid_epoch_end();
             st->epochs++;
             char copy[8192];
             snprintf(copy, sizeof copy, "%s", p);
@@ -149,6 +162,7 @@ static void run_solver_file(const char *path, int c_search, stats_t *st) {
                 continue;
             }
             if (used_ranks != n_ranks) rank_errors++;
+            st->aided_epochs += aided && !epoch_unaided;
             const char *why = differs(&sol, p);
             if (why) {
                 st->mismatches++;
@@ -200,11 +214,13 @@ int main(int argc, char **argv) {
             test_lsq();
             run_solver_file(VECTORS "/solver_cases.csv", 0, &st);
         }
-        printf("%s: %d epochs, %d mismatches, %d rank-replay errors; fixes %d\n", argc > 1 ? argv[1] : "solver_cases",
-               st.epochs, st.mismatches, rank_errors, st.c_fix);
+        printf("%s: %d epochs (%d aided), %d mismatches, %d rank-replay errors, %d aid-replay errors; fixes %d\n",
+               argc > 1 ? argv[1] : "solver_cases", st.epochs, st.aided_epochs, st.mismatches, rank_errors,
+               aid_errors, st.c_fix);
         CHECK(st.epochs > 0);
         CHECK(st.mismatches == 0);
         CHECK(rank_errors == 0);
+        CHECK(aid_errors == 0);
     }
     printf("%d checks, %d failures\n", checks, fails);
     free(st.ch);

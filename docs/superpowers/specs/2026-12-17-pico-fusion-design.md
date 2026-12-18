@@ -78,16 +78,60 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
   ephemeris pool (96) that first drops ephemerides which can never be picked again (toe passed, not their
   satellite's nearest); no decimation yet (geometry is 8.4 ms per epoch on the Pico, see below).
 
-### Filter (`compass/fusion/filter.py`)
+### Filter (`compass/fusion/filter.py`), phase 4
 
-- **Stochastic cloning** instead of the 8 s rewind-and-replay history (~500 KB in the Python layout): GNSS
-  epochs fall on whole GPS seconds, so the attitude is cloned into the state then (8 + 3 states); a late fix
-  updates the clone and the correlations carry the correction to the present.
-- **Preintegration:** attitude at 104 Hz, covariance at 10 Hz from the accumulated transition; one
-  preintegrated rotation per epoch, with its bias Jacobian, serves `relative_world` / `StackAid.rotate`.
-- float32 Joseph form with symmetrization first; **UD factorization** (Bierman/Thornton, sequential scalar
-  updates: both measurement noises are diagonal) if the comparison with the Python shows drift.
-- Small-angle Taylor `qexp` (error ~1e-10 at 104 Hz), renormalize with `q *= (3 - |q|^2) / 2`.
+The Python keeps 8 s of samples and full states (q, bias, scale, mount, the 8x8 P) after every sample, about
+850 entries and 450 KB, and a late fix rewinds to its epoch, updates and re-propagates. The C keeps none of that:
+
+- **Stochastic cloning.** GNSS epochs fall on whole GPS seconds. When propagation reaches one, the step is split
+  there and the attitude error is cloned into the state (8 + 3 per clone, two clone slots: a fix up to ~2 s late).
+  A fix for that epoch updates through the clone (its H is on the clone's attitude and the current mount angle)
+  and the cross-covariances carry the correction to the present. First-order equivalent to rewind-and-replay;
+  P is 14x14 (1.6 KB in double).
+- **Lazy covariance.** F only touches the attitude rows: `[I - [w]dt, -I dt, (0,0,-m_z dt), 0]`. Per sample only
+  the accumulated transition is kept, `A <- (I - [w]dt) A`, `B <- (I - [w]dt) B - I dt`, `c <- (I - [w]dt) c +
+  f_s` (21 numbers), and P is brought up to date only when something reads it (gravity window, clone, fix,
+  prediction, outputs; about 4 times a second): `P <- Phi P Phi^T + Q(tau)` with the closed-form noise of the
+  batch (`q_g tau I + q_b tau^3/3 I` on the attitude, `-q_b tau^2/2 I` attitude-bias, `q_b tau I`, `q_s tau`,
+  `q_e tau`). The transition is exactly the Python's product of F; the noise is exact to O(w tau) on terms that are
+  ~1% of the attitude noise. ~200 instead of ~1,000 multiplies per sample.
+- **Preintegrated rotations** for `relative_world` / `StackAid.rotate` / `predict_baseline`: per one-second
+  segment the body rotation, the bias and scale it was integrated with, and its Jacobians
+  (`J <- (I - [w dt]) J - S dt`, `j <- (I - [w dt]) j + (0, 0, -m_z) dt`); at query time the current bias is applied
+  to first order, `Delta(bg) = Delta Exp(J (bg - bg_ref) + j (s - s_ref))`, as the Python integrates with the
+  current bias. When an update changes the bias mid-segment, the open segment is re-referenced the same way. A ring
+  of 8 segments (~1.6 KB) replaces the 8 s of samples. The attitude at each boundary is kept for R1.
+- **No trig or square root per sample:** `qexp` by its Taylor series through a^6 (below 1e-16 for a < 0.05 rad, i.e.
+  up to 5 rad/s; sin/cos beyond), renormalization `q *= (3 - |q|^2) / 2`.
+- **Updates without matrix inverses:** both measurement noises are diagonal, so gravity (3) and fixes (2) are
+  applied as sequential scalar updates with symmetric rank-1 downdates `P -= (Ph)(Ph)^T / s`. The fix's NIS for
+  the gate comes first from the explicit 2x2 S (the sum of the sequential normalized innovations is the same
+  number).
+- **Double, not float32 + UD** (changed from the first plan): at ~200 multiplies per sample the filter costs about 1%
+  of a core in software double, and double keeps the host comparison with the Python tight, so the
+  factorization is not needed.
+- **Time in int64 microseconds** (the relay's IMU timestamps): exact dt, where the Python's GPS seconds near 1.5e9
+  carry ~1e-7 s rounding.
+- **Heading resets with clones** act on the world yaw of the main state and every clone as one common offset. The
+  Python's `reset_heading()` before a late fix is undone by the rewind when the fix is accepted and kept when it is
+  refused; the C defers the reset to reproduce that.
+
+Not bit-exact with the Python (cloning, the lazy noise, preintegration, and the Python dropping a gravity update
+that falls between a fix's epoch and its arrival), so the filter is compared with tolerances and decision
+agreement, and the end-to-end heading is scored against the truth.
+
+### Aid (`compass/fusion/aid.py`, the aided paths of `compass.solver` / `compass.track`), phase 4
+
+- **Rotated stacking stays separable.** `rotate` maps a candidate U to `Rz(d) M Rz(-d) U` with `d` the candidate's
+  azimuth minus the filter's. For a grid cell at azimuth A, `Rz(-d)` turns its horizontal part to the filter's
+  azimuth, so the rotated cell is `cosT Rz(d_A) (M h1) + sinT Rz(d_A) (M down)`: two fixed vectors turned by `d_A`,
+  whose sine and cosine come from the grid tables by angle subtraction (no trig per cell). Per azimuth the
+  double differences get rotated geometry (6 instead of 2 integer multiplies each) and the tilt loop gains one
+  multiply per candidate: about 1.4x for the older epochs of an aided stack, only while the aid is ready.
+- The windowed search computes only the window's cells (done before phase 4).
+- The solver's aided logic (veto, screening, windowed search, agreement through the gyro, unconfirmed/confirm,
+  the tracker's slip check against the prediction) is ported as is and tested exactly with the Python's aid
+  answers replayed, as the search rankings are.
 
 ## Phases
 
@@ -97,7 +141,9 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
    (done: plan `docs/superpowers/plans/2026-12-17-pico-solver.md`, results below).
 3. Orbits, RTCM MSM7/ephemeris decoding, lock monitor, double differences: the C runs from the raw streams
    (done: plan `docs/superpowers/plans/2026-12-17-pico-pipeline.md`, results below).
-4. Filter (cloning, preintegration), aid (window, screening, rotated stacking), fusion screen.
+4. Filter (cloning, lazy covariance, preintegration), aid (window, screening, rotated stacking), fusion
+   screen. 4a: filter and fusion against the Python filter (done); 4b: the aided solver, exact with the aid
+   replayed (done), then the whole chain against the truth and timed on the Pico (next). Results below.
 5. Integration on core 1 of `gnss_relay`: heading out over the existing SignalK path; measured timing and RAM.
 
 ## Verification
@@ -163,7 +209,43 @@ near-best and near-tie cases in the search comparison):
 Static RAM now: search 29.1, solver 23.8, pipeline 33.2 = 86.1 kB; with the relay's 138.4 kB, about 37.6 kB left
 for phase 4. Not yet timed on the Pico (it was not connected).
 
+### Phase 4 results so far (2026-12-18)
+
+- **Python fix first:** a late fix rewound the Python filter to its epoch and re-propagated the samples but dropped
+  the gravity updates in between (about 30% of them on the 2 h recording, nearly all in the simulation). They are
+  now replayed (`tests/test_fusion_filter.py::test_late_fixes_keep_the_gravity_updates`); the snow-bank results
+  barely move (`docs/findings.md`).
+- **Filter and fusion (4a), not bit-exact by design** (`tests/test_fx_fusion.py`): the C judges a fix against a clone
+  already corrected by the gravity updates since its epoch, where the Python rewinds, so after a start it takes its
+  heading one fix earlier. 2 h recording, 7,186 Solutions and 28,744 rotations: every decision the same (used,
+  accepted, gated, state, fused, the aid's usable), heading p50 0.0017 deg, p95 0.027 deg, rotations within 1e-3.
+  13 synthetic scenarios: decisions differ only at the acquisition (one per start), heading p95 below 0.3 deg.
+  The largest gap (`wrong_turn`, 0.3 deg after 45 s) is the yaw bias the two estimate from their different first
+  fix (0.004 deg/s), coasting while both gate every fix.
+- **Aided solver (4b), exact** with the Python's aid answers and rankings replayed (`tests/test_fx_solver.py`): 7
+  synthetic aided scenarios (124 aided epochs: rotated stacking and agreement while turning 12 deg/s, the aided
+  window, the gyro veto, aid-disagree, the tracker's prediction check and aid-mismatch, rotations not ready,
+  unconfirmed / confirmed / timeout), and the 2 h recording driven by the Python Fusion (7,188 aided epochs,
+  including 4 confirm-disagree). The rotated search matches the Python's rotated surfaces on 5 synthetic stacks.
+- **RAM:** filter and fusion 4.5 kB plus 3.1 kB of scratch for the heading reset, solver +0.9 kB (the windowed
+  search's result): about 29 kB left next to the relay.
+- **On the Pico** (125 MHz, `search_bench`; a simulated boat still for 3 s, then turning 2 deg/s, fixes 0.3 s late):
+  the filter ends at 143.995 deg against 144.000 (sigma 0.28 deg), 56 of 59 fixes accepted. Per IMU sample 524 us
+  mean (5.5% of a core at 104 Hz; worst 7.8 ms, the second's gravity update), per fix 6.4 ms mean (worst 11 ms),
+  the aid's prediction and four rotations 5.7 ms per epoch. A stack of five with four rotated epochs: 185 ms,
+  against 121 ms unrotated (1.5x), same cell. The first run's worst fix took 297 ms: the heading acquisition's
+  covariance transform (T P T^T with T 14x14, 77,000 software double multiply-adds); T is block-diagonal, so it
+  now uses only T's 3x3 rotation blocks (11 ms). The per-sample cost is about 5x the plan's estimate: a profile is
+  a follow-up, not a need (core 1 has room).
+
 ## Follow-ups
+
+- **The gravity update is linearized at the wrong attitude (Python first).** The accelerometer is averaged over 1 s
+  but the update is linearized at the attitude at the end of that window; in the tilt state the first update swings
+  the yaw by about 35 deg on the synthetic scenarios. Linearize at the window's mid-time attitude (or average the
+  predicted gravity over the window), then rerun the snow-bank comparison.
+- **Pico glue:** `Fusion.aid` is None until the filter starts, so the integration must pass the aid to the solver
+  only while `fxu_has_aid()`; `fx_compass_t.aid` is a pointer for that.
 
 - **Make the solver's stack-spread rule robust (Python first, then the C).** `rank()` drops the stack when the
   per-epoch best azimuths spread over 10 deg, but a single noisy epoch's best can be a near-tie between two far

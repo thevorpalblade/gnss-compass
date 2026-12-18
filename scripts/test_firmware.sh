@@ -18,6 +18,8 @@ cc "${CFLAGS[@]}" -I"$F" -DVECTORS="\"$ROOT/tests/vectors\"" "$F/fx_search.c" "$
 cc "${CFLAGS[@]}" -I"$F" -DVECTORS="\"$ROOT/tests/vectors\"" "$F/fx_search.c" "$F/fx_lsq.c" "$F/fx_track.c" \
    "$F/fx_solver.c" "$F/fx_rtcm.c" "$F/fx_orbit.c" "$F/fx_rx.c" "$F/fx_epoch.c" "$F/fx_compass.c" \
    "$ROOT/firmware/tests/test_rx.c" -lm -o "$OUT/test_rx"
+cc "${CFLAGS[@]}" -I"$F" "$F/fx_search.c" "$F/fx_lsq.c" "$F/fx_track.c" "$F/fx_solver.c" "$F/fx_filter.c" \
+   "$F/fx_fusion.c" "$ROOT/firmware/tests/test_fusion.c" -lm -o "$OUT/test_fusion"
 "$OUT/test_core"
 "$OUT/test_imu"
 "$OUT/test_search"
