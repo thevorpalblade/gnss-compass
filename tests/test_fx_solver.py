@@ -1,4 +1,5 @@
-"""The C solver (firmware/fusion/fx_solver.c and what it uses) against the Python on recorded datasets in data/.
+"""The C solver (firmware/fusion/fx_solver.c and what it uses) and the C pipeline from raw bytes (fx_compass.c)
+against the Python on recorded datasets in data/.
 Exact with the Python's search rankings replayed; with the C's own search, both are scored against the dataset's
 truth. The vectors hold the recording location's sky, so they are written under build/ and never committed."""
 import pathlib, shutil, subprocess, sys
@@ -29,5 +30,22 @@ def test_c_solver_matches_python_on_dataset(c_solver, name):
                     str(vec)], check=True)
     for args in ([str(vec)], ["--c-search", str(vec)]):
         r = subprocess.run([str(c_solver), *args], capture_output=True, text=True)
+        print(r.stdout)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("name", ["2026-12-09_static-north_12min", "2026-12-11_snowbank-imu_2h"])
+def test_c_pipeline_from_raw_streams(c_solver, name):
+    """fx_compass from the raw RTCM bytes against compass's live path (ReceiverDecoder, Pairer, Solver.step):
+    every epoch's double differences and Solution, with the Python's rankings replayed; then the C's own search
+    scored against the truth."""
+    ds = DATA / name
+    if not ds.is_dir():
+        pytest.skip(f"{ds} not present")
+    vec = OUT / f"stream_{name}.csv"
+    subprocess.run([sys.executable, str(ROOT / "tools/make_solver_vectors.py"), "--dataset", str(ds), "--stream",
+                    "--out", str(vec)], check=True)
+    for args in ([str(vec)], ["--c-search", str(vec)]):
+        r = subprocess.run([str(c_solver.parent / "test_rx"), *args], capture_output=True, text=True)
         print(r.stdout)
         assert r.returncode == 0, r.stdout + r.stderr
