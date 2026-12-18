@@ -274,3 +274,57 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   ratio test with it. Ideas: ignore epochs whose own best is not clearly separated (own ratio below ~1.1), or
   compare each epoch's surface at the stacked best instead of its argmin. Check with the dataset regressions.
   Until then the C/Python comparison marks such stacks "fragile" (tools/make_search_vectors.py).
+
+## Phase 5: where it stands (2026-12-18) and what is next
+
+Plan: `docs/superpowers/plans/2026-12-18-pico-fusion-phase5.md`. Tasks 1, 2, 3, 5 and the docs are done. Task 4
+(on the hardware) is not: it needs the relay on WiFi with a sky view. **The relay is flashed with the core 1
+firmware.**
+
+### Next steps, in order
+
+1. **Put the relay on WiFi outdoors** and read `compass` on port 2100 after about 10 minutes. Look at:
+   - the heap's high-water mark (14.5 kB available);
+   - the core 1 stack (measured 2,376 of 4,096 B indoors);
+   - the worst epoch and IMU step times;
+   - the input queue's high-water mark (of 64);
+   - dropped IMU samples and lost receiver bytes (both should be 0);
+   - the state and the published heading.
+2. **Check the relay is otherwise unchanged:** `tests/test_relay_hw.py` and `tests/test_relay_imu_hw.py`.
+3. **Compare with the host:** `tools/capture.py ... --imu ...:2103 --sk ...:2104`, then
+   `tools/compare_pico.py <capture>`. The two should agree within about 0.1° (the relay's IMU is float32).
+4. **Write the measured numbers here** and close Task 4. If there is stack margin to spare, there is nothing to shrink:
+   the stack already fills scratch X.
+5. **Later:**
+   - the mount as a persistent setting instead of `config.h` (needs a settings version bump that keeps the saved
+     compass calibration);
+   - a watchdog for core 1 (today a stall only shows as `STALLED` in the status);
+   - profiling the filter's per-sample cost (0.52 ms, about 5× the estimate);
+   - the robust stack-spread rule (Follow-ups above).
+
+### Concerns
+
+- **Heap, the main risk.** The fusion's static RAM leaves 14.5 kB of heap, against 50 kB before. lwIP allocates TCP
+  send buffers there, up to 5.8 kB per connection (`TCP_SND_BUF`). With the usual 3–4 clients on a slow link it could
+  run out. If it does, `tcp_write` should fail and the stream should lag rather than crash, but this is untested.
+  Indoors, without WiFi, 6.3 kB was already taken. If it is too tight, in order:
+  - the fusion trims that change no results: ephemeris slots 96 → 64 (2.3 kB), and tracker tables sized to need;
+  - smaller relay buffers (`PBUF_POOL_SIZE` 24 → 16 frees 12 kB; the IMU raw ring is 16 kB). These change relay
+    behaviour, so they need your decision.
+- **Stack margin about 800 B.** GCC's call graph puts the deepest path at 3.26 kB, with the calls through function
+  pointers added by hand and 200 B allowed for library calls; scratch X is 4 kB. The 2,376 B measured indoors comes
+  from MSM decoding; no epoch step, search or filter update has run on the device yet. Check the high-water mark
+  after a real session. Overflowing scratch X would run into scratch Y, core 0's stack.
+- **Nothing of the heading itself has run on the relay yet.** Indoors there is no satellite data to solve and no
+  GPS-timed IMU sample, because without a fix the samples carry Pico time and are not forwarded. The timing, the
+  queue under a 185 ms aided search, and the 10 Hz SignalK output are all unverified on the device.
+- **SignalK load.** The fused heading adds about 10 lines/s (1.3 kB/s) to the 8 kB SignalK ring, on top of the IMU's
+  lines. Watch that the clients on 2104 keep up.
+- **The mount is compile-time:** starboard, 0.893 m, offset 0 (the snow-bank rig). A different mount needs a rebuild.
+- **Shared C library across the two cores.** Core 1 now avoids `strtod`. `snprintf` is the SDK's, which keeps no state
+  and doesn't allocate. libm can set `errno`, which is harmless. Any new code on core 1 must keep to this (no stdio,
+  no allocation, no `strtod`).
+- **To go back** to the plain relay if WiFi misbehaves: `git switch main && scripts/build_firmware.sh &&
+  scripts/flash_firmware.sh` (no button needed).
+- **Status of the checks at shutdown:** the firmware host tests and the C chain checks passed after every change.
+  The full Python suite was still running when the session ended: run `pytest` again to confirm.
