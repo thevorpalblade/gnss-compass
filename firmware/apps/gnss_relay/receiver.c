@@ -1,6 +1,7 @@
 #include "receiver.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { S_SYNC, S_LEN1, S_LEN2, S_TYPE1, S_TYPE2, S_SKIP };
@@ -132,13 +133,29 @@ static const char *field(const char *s, int n) {
     return s;
 }
 
-int64_t rmc_gps_seconds(const char *rmc) {
-    const char *star = strchr(rmc, '*');
-    if (rmc[0] != '$' || !star) return -1;
+/* "$...*CS" with a matching checksum */
+static bool checksum_ok(const char *s) {
+    const char *star = strchr(s, '*');
+    if (s[0] != '$' || !star) return false;
     uint8_t cs = 0;
-    for (const char *p = rmc + 1; p < star; p++) cs ^= (uint8_t)*p;
+    for (const char *p = s + 1; p < star; p++) cs ^= (uint8_t)*p;
     unsigned want;
-    if (sscanf(star + 1, "%2x", &want) != 1 || want != cs) return -1;
+    return sscanf(star + 1, "%2x", &want) == 1 && want == cs;
+}
+
+bool rmc_speed_mps(const char *rmc, double *mps) {
+    if (!checksum_ok(rmc) || strncmp(rmc + 3, "RMC,", 4) != 0) return false;
+    const char *st = field(rmc, 2), *v = field(rmc, 7);
+    if (!st || !v || *st != 'A' || *v == ',' || *v == '*') return false;
+    char *end;
+    double kn = strtod(v, &end);
+    if (end == v || (*end != ',' && *end != '*')) return false;
+    *mps = kn * 1852.0 / 3600.0;
+    return true;
+}
+
+int64_t rmc_gps_seconds(const char *rmc) {
+    if (!checksum_ok(rmc)) return -1;
     const char *t = field(rmc, 1), *st = field(rmc, 2), *dt = field(rmc, 9);
     if (!t || !st || !dt || *st != 'A') return -1;
     int hh, mm, ss, dd, mo, yy;

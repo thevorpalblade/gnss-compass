@@ -110,12 +110,12 @@ tracker tables).
 - Produces: `bool rmc_speed_mps(const char *rmc, double *mps);` — false when the sentence is invalid, has no fix
   (status not `A`) or no speed field. Knots × 1852/3600. Matches `compass/service/nmea.py` `rmc_speed_mps`, which does not check the checksum; the C does (as `rmc_gps_seconds`), since core 0 sees raw bytes.
 
-- [ ] **Step 1: Failing tests** in `test_core.c`: the RMC of `tests/test_fusion_service.py::test_rmc_speed` (10.0 kn → 5.1444 m/s); status `V` → false; empty
+- [x] **Step 1: Failing tests** in `test_core.c`: the RMC of `tests/test_fusion_service.py::test_rmc_speed` (10.0 kn → 5.1444 m/s); status `V` → false; empty
   speed → false; a GGA → false; bad checksum → false.
-- [ ] **Step 2: Run** `scripts/test_firmware.sh`: expect a build failure (undeclared function).
-- [ ] **Step 3: Implement** with the existing RMC field splitter in `receiver.c` (`rmc_gps_seconds` uses it).
-- [ ] **Step 4: Run**: expect PASS.
-- [ ] **Step 5: Commit** "Relay: speed over ground from the RMC".
+- [x] **Step 2: Run** `scripts/test_firmware.sh`: expect a build failure (undeclared function).
+- [x] **Step 3: Implement** with the existing RMC field splitter in `receiver.c` (`rmc_gps_seconds` uses it).
+- [x] **Step 4: Run**: expect PASS.
+- [x] **Step 5: Commit** "Relay: speed over ground from the RMC".
 
 ### Task 3: core 1 in the relay
 

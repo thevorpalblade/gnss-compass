@@ -1,4 +1,5 @@
 /* Host unit tests for the pure firmware logic. Build: scripts/test_firmware.sh */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -177,7 +178,27 @@ static void test_rmc_capture(void) {
     CHECK(rmc_gps_seconds("$GNRMC,123519.000,A,0000.000,N,00000.000,E,0.0,0.0,231226,,,A*00") == -1);
 }
 
+/* compass/service/nmea.py rmc_speed_mps (tests/test_fusion_service.py::test_rmc_speed), plus the checksum */
+static void test_rmc_speed(void) {
+    char s[128];
+    double v = -1;
+    nmea_command(s, sizeof s, "GNRMC,123519,A,0000.000,N,00000.000,E,10.0,084.4,231226,,,A");
+    CHECK(rmc_speed_mps(s, &v) && fabs(v - 10.0 * 1852.0 / 3600.0) < 1e-9);
+    nmea_command(s, sizeof s, "GNRMC,123519,V,0000.000,N,00000.000,E,10.0,084.4,231226,,,N");
+    CHECK(!rmc_speed_mps(s, &v));                         /* no fix */
+    nmea_command(s, sizeof s, "GNRMC,123519,A,0000.000,N,00000.000,E,,084.4,231226,,,A");
+    CHECK(!rmc_speed_mps(s, &v));                         /* no speed */
+    nmea_command(s, sizeof s, "GNGGA,123519,0000.000,N");
+    CHECK(!rmc_speed_mps(s, &v));                         /* not an RMC */
+    nmea_command(s, sizeof s, "GNRMC,123519,A,0000.000,N,00000.000,E,10.0,084.4,231226,,,A");
+    s[strlen(s) - 3] ^= 1;                                /* a checksum digit */
+    CHECK(!rmc_speed_mps(s, &v));
+    nmea_command(s, sizeof s, "GNRMC,123519,A,0000.000,N,00000.000,E,x,084.4,231226,,,A");
+    CHECK(!rmc_speed_mps(s, &v));                         /* not a number */
+}
+
 int main(void) {
+    test_rmc_speed();
     test_rmc_capture();
     test_ring_basic();
     test_ring_overrun_drops_oldest();

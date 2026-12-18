@@ -34,6 +34,7 @@ bool rx_want_enable(const rx_t *r, uint32_t now_ms);
 void rx_mark_enabled(rx_t *r, uint32_t now_ms);
 bool rx_silent(const rx_t *r, uint32_t now_ms);
 size_t nmea_command(char *out, size_t cap, const char *body);                  /* "$body*CS\r\n" */
-int64_t rmc_gps_seconds(const char *rmc);   /* GPS s since 1980-01-06 (leap 18); -1 if invalid or no fix */
+int64_t rmc_gps_seconds(const char *rmc);
+bool rmc_speed_mps(const char *rmc, double *mps);   /* speed over ground; false if invalid, no fix or no speed */   /* GPS s since 1980-01-06 (leap 18); -1 if invalid or no fix */
 
 #endif
