@@ -218,6 +218,12 @@ double differences and carried integers against the prediction, and a veto on we
 | unaided | 2138 | 0 (151 gated) | 4200 | 0.52 / 1.96 / 3.8° |
 | aided | 2759 (+185 unconfirmed) | 0 (68 gated) | 4831 | 0.49 / 1.96 / 5.0° |
 
+*Gravity updates kept through late fixes (2026-12-18).* The filter's rewind for a late fix used to drop the
+gravity updates since the fix's epoch (about 30% of them on this recording). With them replayed, the same replay
+scored the same way before and after: unaided 4200 → 4203 epochs published, error unchanged; aided true fixes +5,
+published 4832 → 4833, error median / p95 / max 0.49 / 1.96 / 4.99° → 0.48 / 2.01 / 4.92°, false fixes reaching
+the filter still 0. The table above predates it.
+
 Findings:
 - **Feedback lock-in is real.** When aided fixes were fed to the filter, a wrong integer set 4–5° from the truth
   (it passes validation) dragged the filter, which moved the window, which admitted the next wrong fix: the filter

@@ -73,6 +73,18 @@ def test_late_fixes_give_the_on_time_answer():
     assert geo.angdiff(f1.attitude_deg()[2], f2.attitude_deg()[2]) < 0.05
 
 
+def test_late_fixes_keep_the_gravity_updates():
+    """A late fix rewinds to its epoch and re-propagates; the gravity updates made meanwhile are applied again
+    (they used to be dropped: a fix 0.6 s late left the tilt sigma 0.80 deg instead of 0.55)."""
+    def tilt_sigma(f):
+        _, Cw, _ = f._world_cov()
+        return np.degrees(np.sqrt(np.diag(Cw)[:2]))
+    f1, _, _ = run(60, MOVING, BIASED)
+    f2, _, _ = run(60, MOVING, BIASED, late=0.6)
+    assert tilt_sigma(f2) == pytest.approx(tilt_sigma(f1), rel=1e-3)
+    assert abs(f1.attitude_deg()[0] - f2.attitude_deg()[0]) < 0.02
+
+
 def test_false_fix_is_rejected_and_ignored():
     f, truth, res = run(60, MOVING, error=lambda t: 30.0 if 40 <= t < 50 else 0.0)
     gated = [r for t, r in res if 40 <= t < 50]

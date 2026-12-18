@@ -81,7 +81,8 @@ class AttitudeFilter:
         self.t = None
         self.acq: list = []             # (time, innovation azimuth) of recent fixes while in "tilt"
         self.w = np.zeros(3)
-        self.hist: deque = deque()      # (sample, q, bg, s, e, P) after each propagation
+        self.hist: deque = deque()      # [sample, q, bg, s, e, P, gravity] after each propagation; gravity: the
+                                        # (res, fp) update applied after that sample, if any (replayed on rewind)
         self.last_fix_t = None
         self._win_reset()
 
@@ -155,7 +156,7 @@ class AttitudeFilter:
         self.e_var = self.P[7, 7]
 
     def _record(self, smp):
-        self.hist.append((smp, self.q.copy(), self.bg.copy(), self.s, self.e, self.P.copy()))
+        self.hist.append([smp, self.q.copy(), self.bg.copy(), self.s, self.e, self.P.copy(), None])
         while self.hist and self.hist[0][0].t < smp.t - self.p.keep_s:
             self.hist.popleft()
 
@@ -233,6 +234,8 @@ class AttitudeFilter:
         Rm = np.eye(3) * self.p.acc_sigma ** 2
         _, _, Si = self._update(res, H, Rm)
         self._correct(res, H, Rm, Si)
+        if self.hist:                   # after the newest sample: a rewind past it applies it again
+            self.hist[-1][6] = (res, fp)
 
     # -- GNSS fixes --------------------------------------------------------------------------------
     def abs_time(self, tow_ms) -> float:
@@ -296,13 +299,15 @@ class AttitudeFilter:
                 return FixResult(False, reason="stale")
             k = max(i for i, h in enumerate(self.hist) if h[0].t <= t)
             saved = (self.q, self.bg, self.s, self.e, self.P, self.t, self.w, self.state, list(self.hist))
-            later = [h[0] for h in list(self.hist)[k + 1:]]
-            smp, q, bg, s, e, P = self.hist[k]
+            later = [(h[0], h[6]) for h in list(self.hist)[k + 1:]]
+            smp, q, bg, s, e, P, grav = self.hist[k]
             self.q, self.bg, self.s, self.e, self.P, self.t = q.copy(), bg.copy(), s, e, P.copy(), smp.t
             for _ in later:
                 self.hist.pop()
+            if grav is not None:        # the gravity update that followed sample k, before the fix's time
+                self._gravity(*grav)
             if later and t > self.t:
-                self._propagate(later[0], t - self.t)
+                self._propagate(later[0][0], t - self.t)
                 self.t = t
             res = self._apply_fix(u_meas, sigma_az, sigma_tilt, gate)
             if not res.accepted:
@@ -310,10 +315,12 @@ class AttitudeFilter:
                 self.e_var = self.P[7, 7]
                 self.hist = deque(h)
                 return res
-            for smp in later:
+            for smp, grav in later:     # re-propagate, with the gravity updates made meanwhile
                 self._propagate(smp, smp.t - self.t)
                 self.t = smp.t
                 self._record(smp)
+                if grav is not None:
+                    self._gravity(*grav)
         if res.accepted:
             self.last_fix_t = t
         return res
