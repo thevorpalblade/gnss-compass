@@ -75,6 +75,7 @@ typedef struct {
     int has_win, win_n;
     int64_t win_t0;
     double win_g[3], win_g2[3], win_a[3], win_res[3], win_fp[3];
+    double win_r0[3], win_r1[3];            /* sums of R's rows 0 and 1: the gravity update's Jacobian */
 } fxf_t;
 
 enum { FXF_ACCEPTED = 0, FXF_NO_IMU, FXF_STALE, FXF_ACQUIRE, FXF_GATE };

@@ -109,6 +109,7 @@ static void win_reset(fxf_t *f) {
     memset(f->win_g, 0, sizeof f->win_g), memset(f->win_g2, 0, sizeof f->win_g2);
     memset(f->win_a, 0, sizeof f->win_a), memset(f->win_res, 0, sizeof f->win_res);
     memset(f->win_fp, 0, sizeof f->win_fp);
+    memset(f->win_r0, 0, sizeof f->win_r0), memset(f->win_r1, 0, sizeof f->win_r1);
 }
 
 static void hist_clear(fxf_t *f) {
@@ -306,7 +307,13 @@ static void propagate(fxf_t *f, const fx_imu_t *smp) {
 
 /* -- updates ------------------------------------------------------------------------------------------------- */
 /* one scalar measurement z = h . dx + noise(r), sequentially (dx carries the earlier ones) */
-static void scalar_update(fxf_t *f, int n, const double *h, double z, double r, double *dx) {
+/* One scalar measurement z = h dx + noise (variance r), dx accumulating the corrections of this update.
+ * yaw: NULL, or the world yaw axis in the body frame of the attitude (yaw[0]) and of each clone (yaw[1 + c]): the
+ * gain is then kept from turning any of them (a Schmidt / consider update while the heading is unknown, as the
+ * Python's _correct), and P follows the Joseph form for that gain: with k = Ph / s and k' = k - m (m: k's yaw
+ * parts), P - s k' k'^T - s (k' m^T + m k'^T). */
+static void scalar_update(fxf_t *f, int n, const double *h, double z, double r, double *dx,
+                          const double (*yaw)[3]) {
     double Ph[FXF_N], s = r, nu = z;
     for (int i = 0; i < n; i++) {
         double v = 0.0;
@@ -315,9 +322,23 @@ static void scalar_update(fxf_t *f, int n, const double *h, double z, double r, 
         nu -= h[i] * dx[i];
     }
     for (int i = 0; i < n; i++) s += h[i] * Ph[i];
-    for (int i = 0; i < n; i++) dx[i] += Ph[i] * nu / s;
+    if (!yaw) {
+        for (int i = 0; i < n; i++) dx[i] += Ph[i] * nu / s;
+        for (int i = 0; i < n; i++)
+            for (int k = 0; k <= i; k++) f->P[i][k] = f->P[k][i] = f->P[i][k] - Ph[i] * Ph[k] / s;
+        return;
+    }
+    double kp[FXF_N], m[FXF_N] = {0};
+    for (int i = 0; i < n; i++) kp[i] = Ph[i] / s;
+    for (int b = 0; b <= f->nc; b++) {
+        int o = b ? 8 + 3 * (b - 1) : 0;
+        double a = yaw[b][0] * kp[o] + yaw[b][1] * kp[o + 1] + yaw[b][2] * kp[o + 2];
+        for (int i = 0; i < 3; i++) m[o + i] = a * yaw[b][i], kp[o + i] -= m[o + i];
+    }
+    for (int i = 0; i < n; i++) dx[i] += kp[i] * nu;
     for (int i = 0; i < n; i++)
-        for (int k = 0; k <= i; k++) f->P[i][k] = f->P[k][i] = f->P[i][k] - Ph[i] * Ph[k] / s;
+        for (int k = 0; k <= i; k++)
+            f->P[i][k] = f->P[k][i] = f->P[i][k] - s * (kp[i] * kp[k] + kp[i] * m[k] + m[i] * kp[k]);
 }
 
 static void apply_dx(fxf_t *f, const double *dx) {
@@ -345,17 +366,29 @@ static void apply_dx(fxf_t *f, const double *dx) {
     }
 }
 
-static void gravity(fxf_t *f, const double res[3], const double fp[3]) {
+/* res, fp: the window's mean residual and predicted specific force; r0, r1: the means of R's rows 0 and 1 over it.
+ * The Jacobian is (mean R^T) skew(-g) R (the Python's _gravity): exact for a boat rolling within the window, and
+ * blind to world yaw. skew(-g) has only two nonzero columns, so only R's rows 0 and 1 are summed. */
+static void gravity(fxf_t *f, const double res[3], const double fp[3], const double r0[3], const double r1[3]) {
     double sum[3] = {res[0] + fp[0], res[1] + fp[1], res[2] + fp[2]};
     if (fabs(norm3(sum) - G0) > f->p.acc_gate) return;
     flush(f);
     int n = nstate(f);
-    double H[3][3] = {{0.0, -fp[2], fp[1]}, {fp[2], 0.0, -fp[0]}, {-fp[1], fp[0], 0.0}};   /* skew(fp) */
+    double R[3][3], H[3][3];
+    qmat(f->q, R);
+    for (int i = 0; i < 3; i++)                        /* (rt skew(-g))[i] = (-g r1[i], g r0[i], 0), times R */
+        for (int k = 0; k < 3; k++) H[i][k] = -G0 * r1[i] * R[0][k] + G0 * r0[i] * R[1][k];
+    double yaw[1 + FXF_NCLONE][3], Rc[3][3];               /* each attitude's R^T e_z: its R's row 2 */
+    for (int b = 0; b <= f->nc; b++) {
+        if (b) qmat(f->clone_q[b - 1], Rc);
+        for (int i = 0; i < 3; i++) yaw[b][i] = b ? Rc[2][i] : R[2][i];
+    }
     double dx[FXF_N] = {0}, h[FXF_N];
     for (int r = 0; r < 3; r++) {
         memset(h, 0, sizeof h);
         for (int k = 0; k < 3; k++) h[k] = H[r][k];
-        scalar_update(f, n, h, res[r], f->p.acc_sigma * f->p.acc_sigma, dx);
+        scalar_update(f, n, h, res[r], f->p.acc_sigma * f->p.acc_sigma, dx,
+                      f->state == FXF_TILT ? (const double(*)[3])yaw : NULL);
     }
     apply_dx(f, dx);
 }
@@ -401,6 +434,8 @@ static void window(fxf_t *f, const fx_imu_t *smp) {
             double fp = -G0 * R[2][i];         /* R^T (0, 0, -g) */
             f->win_res[i] += smp->acc[i] - cw[i] - fp;
             f->win_fp[i] += fp;
+            f->win_r0[i] += R[0][i];
+            f->win_r1[i] += R[1][i];
         }
     }
     if (smp->t_us - f->win_t0 < f->p.gravity_every_us) return;
@@ -414,9 +449,10 @@ static void window(fxf_t *f, const fx_imu_t *smp) {
         }
         if (fabs(norm3(fm) - G0) < f->p.acc_gate) init_tilt(f, fm, gm, gs);
     } else {
-        double res[3], fp[3];
-        for (int i = 0; i < 3; i++) res[i] = f->win_res[i] / n, fp[i] = f->win_fp[i] / n;
-        gravity(f, res, fp);
+        double res[3], fp[3], r0[3], r1[3];
+        for (int i = 0; i < 3; i++)
+            res[i] = f->win_res[i] / n, fp[i] = f->win_fp[i] / n, r0[i] = f->win_r0[i] / n, r1[i] = f->win_r1[i] / n;
+        gravity(f, res, fp, r0, r1);
     }
     win_reset(f);
 }
@@ -605,7 +641,7 @@ static fxf_fix_t apply_fix(fxf_t *f, int clone, int64_t t_now, const double um[3
     double nis = (z[0] * z[0] * S[1][1] - z[0] * z[1] * (S[0][1] + S[1][0]) + z[1] * z[1] * S[0][0]) / det;
     if (gate && nis > p->fix_gate) return (fxf_fix_t){0, FXF_GATE, nis};
     double dx[FXF_N] = {0};
-    for (int r = 0; r < 2; r++) scalar_update(f, n, H[r], z[r], Rm[r], dx);
+    for (int r = 0; r < 2; r++) scalar_update(f, n, H[r], z[r], Rm[r], dx, NULL);
     apply_dx(f, dx);
     return (fxf_fix_t){1, FXF_ACCEPTED, nis};
 }

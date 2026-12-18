@@ -136,6 +136,16 @@ int main(int argc, char **argv) {
             int cok = fxu_rotation(&fu, frm, to, M, u1) == 0;
             st.rots++;
             if (ok != cok) {
+                if (trace) {
+                    const fxf_t *f = &fu.filter;
+                    double bs[3];
+                    fxf_bias_sigma(&fu.filter, bs);
+                    printf("  rot %d->%d differs: python %d C %d; C state %d t %lld hist %d from %lld, nseg %d "
+                           "(first %lld), open %lld, ready %d (bias sigma %.4f %.4f %.4f deg/s)\n", frm, to, ok, cok,
+                           f->state, (long long)f->t, f->has_hist, (long long)f->hist_start, f->nseg,
+                           (long long)(f->nseg ? f->seg[0].t0 : -1), (long long)f->open.t0, fxu_ready(&fu),
+                           bs[0] * 57.29578, bs[1] * 57.29578, bs[2] * 57.29578);
+                }
                 st.rot_ok_diff++;
                 if (!st.first[0])
                     snprintf(st.first, sizeof st.first, "rot %d->%d: python %d, C %d", frm, to, ok, cok);

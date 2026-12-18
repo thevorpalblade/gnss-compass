@@ -2,10 +2,14 @@
 (tools/make_fusion_vectors.py, firmware/tests/test_fusion.c).
 
 Not bit-exact by design: the C clones the attitude at each epoch instead of rewinding, keeps the covariance lazily
-and preintegrates the rotations (docs/superpowers/specs/2026-12-17-pico-fusion-design.md, phase 4). A fix is judged
-against a clone already corrected by the gravity updates made since its epoch, so after a start the C takes its
-heading one fix earlier than the Python; everything else follows from that. The limits below hold the differences
-seen when this was written with some margin."""
+and preintegrates the rotations (docs/superpowers/specs/2026-12-17-pico-fusion-design.md, phase 4). Every decision
+is the same; headings agree to hundredths of a degree. The heading sigma right after a late acquisition is the one
+transient: the Python takes the heading at the fix's epoch and replays the samples since (the unknown gyro bias
+grows the yaw variance meanwhile), the C sets it on the clones and the current state alike, up to 20% lower for
+that epoch. While the heading is unknown the C applies the gravity update one scalar at a time, which leaves the gyro
+bias sigma a little higher (0.1006 against just under 0.1 deg/s), so the aid's readiness (bias sigma <= 0.1 deg/s)
+can flip for one epoch: its 4 rotations. The limits below hold the differences seen when this was written with
+some margin."""
 import pathlib, re, shutil, subprocess, sys
 
 import pytest
@@ -45,12 +49,11 @@ def test_c_fusion_follows_python_on_synthetic_scenarios(c_fusion):
     res = compare(c_fusion, vec)
     assert len(res) == 13
     for name, s in res.items():
-        acq = 2 if name == "long_gap" else 1          # one acquisition, two after the long gap
-        assert s["used_diff"] == 0 and s["reason_diff"] == 0, name
-        assert s["acc_diff"] <= acq and s["state_diff"] <= acq and s["fused_diff"] <= acq, name
-        assert s["pred_ok_diff"] <= acq and s["usable_diff"] <= 2 and s["rot_ok_diff"] == 0, name
-        assert s["h_p50"] < 0.15 and s["h_p95"] < 0.3 and s["h_final"] < 0.35, name          # degrees
-        assert s["max_sig_rel"] < 0.15 and s["max_rot"] < 2e-3 and s["max_u1_deg"] < 0.35, name
+        assert s["used_diff"] == 0 and s["reason_diff"] == 0 and s["acc_diff"] == 0, name
+        assert s["state_diff"] == 0 and s["fused_diff"] == 0 and s["counts_diff"] == 0, name
+        assert s["pred_ok_diff"] == 0 and s["usable_diff"] == 0 and s["rot_ok_diff"] <= 4, name   # one epoch
+        assert s["h_p50"] < 0.05 and s["h_p95"] < 0.12 and s["h_final"] < 0.05, name          # degrees
+        assert s["max_sig_rel"] < 0.25 and s["max_rot"] < 1e-3 and s["max_u1_deg"] < 0.25, name
 
 
 def test_c_fusion_follows_python_on_the_snowbank_recording(c_fusion):

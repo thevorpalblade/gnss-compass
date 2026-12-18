@@ -90,6 +90,7 @@ class AttitudeFilter:
         self.win_t0, self.win_n = None, 0
         self.win_g, self.win_g2 = np.zeros(3), np.zeros(3)
         self.win_a, self.win_res, self.win_fp = np.zeros(3), np.zeros(3), np.zeros(3)
+        self.win_rt = np.zeros((3, 3))           # sum of the samples' R^T: the update's Jacobian (_gravity)
 
     @property
     def b(self):
@@ -193,9 +194,11 @@ class AttitudeFilter:
         if self.state != "off":
             w = smp.gyro - self.bg
             f = smp.acc - np.cross(w, [self.speed, 0.0, 0.0])
-            fp = qmat(self.q).T @ np.array([0.0, 0.0, -G0])
+            Rt = qmat(self.q).T
+            fp = Rt @ np.array([0.0, 0.0, -G0])
             self.win_res += f - fp
             self.win_fp += fp
+            self.win_rt += Rt
         if smp.t - self.win_t0 < self.p.gravity_every:
             return
         n = self.win_n
@@ -206,7 +209,7 @@ class AttitudeFilter:
             if abs(np.linalg.norm(f) - G0) < self.p.acc_gate:
                 self._init_tilt(f, g_mean, g_std)
         else:
-            self._gravity(self.win_res / n, self.win_fp / n)
+            self._gravity(self.win_res / n, self.win_fp / n, self.win_rt / n)
         self._win_reset()
 
     def _update(self, z, H, Rm):
@@ -217,6 +220,12 @@ class AttitudeFilter:
 
     def _correct(self, z, H, Rm, Si):
         K = self.P @ H.T @ Si
+        if self.state == "tilt":
+            # heading unknown: no update may turn world yaw. Gravity cannot see it, but the yaw's correlations with
+            # tilt and gyro bias, linearized across +-180 deg, would (a Schmidt / consider update; the Joseph form
+            # below keeps P consistent for this gain)
+            v = qmat(self.q).T @ DOWN
+            K[0:3] -= np.outer(v, v @ K[0:3])
         dx = K @ z
         IKH = np.eye(8) - K @ H
         self.P = IKH @ self.P @ IKH.T + K @ Rm @ K.T
@@ -226,16 +235,21 @@ class AttitudeFilter:
         self.e += dx[7]
         self.e_var = self.P[7, 7]
 
-    def _gravity(self, res, fp):
+    def _gravity(self, res, fp, rt):
+        """res, fp: the window's mean residual and predicted specific force; rt: the mean of its samples' R^T.
+        Sample k's residual responds to the attitude error at the window's end (body frame, as the state holds it)
+        through skew(fp_k) R_k^T R = R_k^T skew(-g) R, so the mean's Jacobian is rt skew(-g) R: exact for a boat
+        that rolls within the window, and blind to world yaw (skew(fp) alone leaked yaw in, by up to tens of
+        degrees per update in the tilt state)."""
         if abs(np.linalg.norm(res + fp) - G0) > self.p.acc_gate:
             return
         H = np.zeros((3, 8))
-        H[:, 0:3] = skew(fp)
+        H[:, 0:3] = rt @ skew(np.array([0.0, 0.0, -G0])) @ qmat(self.q)
         Rm = np.eye(3) * self.p.acc_sigma ** 2
         _, _, Si = self._update(res, H, Rm)
         self._correct(res, H, Rm, Si)
         if self.hist:                   # after the newest sample: a rewind past it applies it again
-            self.hist[-1][6] = (res, fp)
+            self.hist[-1][6] = (res, fp, rt)
 
     # -- GNSS fixes --------------------------------------------------------------------------------
     def abs_time(self, tow_ms) -> float:

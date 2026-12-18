@@ -224,6 +224,11 @@ scored the same way before and after: unaided 4200 → 4203 epochs published, er
 published 4832 → 4833, error median / p95 / max 0.49 / 1.96 / 4.99° → 0.48 / 2.01 / 4.92°, false fixes reaching
 the filter still 0. The table above predates it.
 
+*Gravity updates no longer turn the yaw while the heading is unknown (2026-12-18).* The update's Jacobian is now
+exact for a boat rolling within its 1 s window, and in the tilt state it leaves world yaw alone (a consider update).
+On the simulated boats single updates had turned the yaw by up to 31-64 deg, now under 0.1 deg; a large unknown
+gyro bias acquires on the third fix. This recording barely rolls: unaided 4203 → 4202 published, aided unchanged.
+
 Findings:
 - **Feedback lock-in is real.** When aided fixes were fed to the filter, a wrong integer set 4–5° from the truth
   (it passes validation) dragged the filter, which moved the window, which admitted the next wrong fix: the filter

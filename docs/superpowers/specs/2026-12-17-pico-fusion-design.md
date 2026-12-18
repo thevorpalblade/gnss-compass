@@ -215,13 +215,17 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   the gravity updates in between (about 30% of them on the 2 h recording, nearly all in the simulation). They are
   now replayed (`tests/test_fusion_filter.py::test_late_fixes_keep_the_gravity_updates`); the snow-bank results
   barely move (`docs/findings.md`).
-- **Filter and fusion (4a), not bit-exact by design** (`tests/test_fx_fusion.py`): the C judges a fix against a clone
-  already corrected by the gravity updates since its epoch, where the Python rewinds, so after a start it takes its
-  heading one fix earlier. 2 h recording, 7,186 Solutions and 28,744 rotations: every decision the same (used,
-  accepted, gated, state, fused, the aid's usable), heading p50 0.0017 deg, p95 0.027 deg, rotations within 1e-3.
-  13 synthetic scenarios: decisions differ only at the acquisition (one per start), heading p95 below 0.3 deg.
-  The largest gap (`wrong_turn`, 0.3 deg after 45 s) is the yaw bias the two estimate from their different first
-  fix (0.004 deg/s), coasting while both gate every fix.
+- **Filter and fusion (4a), not bit-exact by design** (`tests/test_fx_fusion.py`): clones instead of the Python's
+  rewind, lazy covariance, preintegrated rotations. 2 h recording, 7,186 Solutions and 28,744 rotations: every
+  decision the same (used, accepted, gated, state, fused, the aid's usable), heading p50 0.0017 deg, p95 0.027 deg,
+  rotations within 1e-3. 13 synthetic scenarios: every decision the same, heading p95 at most 0.08 deg. Two small
+  differences: the heading sigma right after a late acquisition, up to 20% lower in the C for that epoch (the Python
+  replays the samples since the fix's epoch, growing the yaw variance with the unknown gyro bias); and the aid's
+  readiness (gyro bias sigma <= 0.1 deg/s) flipping for one epoch, its 4 rotations, on the recording and in one
+  scenario, because the C's scalar-at-a-time consider update leaves the bias sigma a little higher (0.1006).
+  Before the gravity fixes below, the yaw wandered in the tilt state, and the C, judging fixes against clones the
+  wander had already moved, took its heading one fix earlier than the Python; the bias estimates then parted
+  (0.3 deg heading after 45 s of coasting in `wrong_turn`).
 - **Aided solver (4b), exact** with the Python's aid answers and rankings replayed (`tests/test_fx_solver.py`): 7
   synthetic aided scenarios (124 aided epochs: rotated stacking and agreement while turning 12 deg/s, the aided
   window, the gyro veto, aid-disagree, the tracker's prediction check and aid-mismatch, rotations not ready,
@@ -240,10 +244,15 @@ for phase 4. Not yet timed on the Pico (it was not connected).
 
 ## Follow-ups
 
-- **The gravity update is linearized at the wrong attitude (Python first).** The accelerometer is averaged over 1 s
-  but the update is linearized at the attitude at the end of that window; in the tilt state the first update swings
-  the yaw by about 35 deg on the synthetic scenarios. Linearize at the window's mid-time attitude (or average the
-  predicted gravity over the window), then rerun the snow-bank comparison.
+- **Done (2026-12-18): the gravity update turned the yaw while the heading was unknown.** Two causes, both fixed
+  in the Python and the C. (1) The Jacobian was skew(mean fp) at the window's end attitude, though the residuals
+  are averaged over a second of rolling: the exact one is mean(R_k^T) skew(-g) R, blind to world yaw. Single
+  updates had turned the yaw by up to 31 deg (8 deg roll) and 64 deg (20 deg roll), now 0.9 and 0.4. (2) Yaw's
+  correlations with tilt and gyro bias, linearized across +-180 deg, still moved it (0.3 deg per update on a still,
+  heeled boat; 2-15 deg between fixes while a large bias is learned, which slowed acquisition): in the tilt state the
+  update is now a consider (Schmidt) update that leaves world yaw alone, on the attitude and every clone, with the
+  Joseph form for that gain. Now at most 0.08 deg per update; a large unknown bias acquires on the third fix. The
+  snow-bank recording barely changes (it hardly rolls).
 - **Pico glue:** `Fusion.aid` is None until the filter starts, so the integration must pass the aid to the solver
   only while `fxu_has_aid()`; `fx_compass_t.aid` is a pointer for that.
 
