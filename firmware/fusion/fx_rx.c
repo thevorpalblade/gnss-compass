@@ -40,10 +40,10 @@ static int split(char *s, char **f, int cap) {
     return k;
 }
 
-/* Python's float() / int() on these fields, strictly: an optional sign, digits, at most one '.' */
-static int parse_num(const char *s, int len, int allow_dot, double *v) {
-    char tmp[32];
-    if (len <= 0 || len >= (int)sizeof tmp) return 0;
+int fx_parse_num(const char *s, int len, int allow_dot, double *v) {
+    static const double P10[23] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+    if (len <= 0) return 0;
     int digits = 0, dots = 0;
     for (int i = 0; i < len; i++) {
         char c = s[i];
@@ -52,9 +52,29 @@ static int parse_num(const char *s, int len, int allow_dot, double *v) {
         else if (!((c == '-' || c == '+') && i == 0)) return 0;
     }
     if (!digits || dots > 1) return 0;
-    memcpy(tmp, s, (size_t)len);
-    tmp[len] = 0;
-    *v = strtod(tmp, NULL);
+    /* the digits as an integer m and the count of decimals k: m / 10^k is one division of two exact doubles while
+       m < 2^53 and k <= 22, which IEEE rounds correctly: what strtod gives */
+    uint64_t m = 0;
+    int k = 0, sig = 0, after = 0, extra = 0;
+    for (int i = 0; i < len; i++) {
+        char c = s[i];
+        if (c == '.') {
+            after = 1;
+        } else if (c >= '0' && c <= '9') {
+            if (sig < 19) {
+                m = m * 10 + (uint64_t)(c - '0');
+                sig += m != 0;
+                k += after;
+            } else if (!after) {
+                extra++;                              /* integer digits past 19: scale up instead */
+            }
+        }
+    }
+    double x = (double)m;
+    while (extra > 0) x *= 10.0, extra--;
+    if (k > 22) x /= P10[k - 22], k = 22;
+    x /= P10[k];
+    *v = s[0] == '-' ? -x : x;
     return 1;
 }
 
@@ -67,18 +87,18 @@ static void nmea(fx_rx_t *r, const uint8_t *b, int start, int star) {
     int nf = split(s, f, 24);
     if (!memcmp(b + start + 3, "RMC", 3)) {
         double yy;
-        if (nf > 8 && !strcmp(f[1], "A") && strlen(f[8]) == 6 && parse_num(f[8] + 4, 2, 0, &yy) && yy < 80)
+        if (nf > 8 && !strcmp(f[1], "A") && strlen(f[8]) == 6 && fx_parse_num(f[8] + 4, 2, 0, &yy) && yy < 80)
             r->time_ok = 1;
         return;
     }
     if (nf < 6 || !f[5][0] || !strcmp(f[5], "0")) return;  /* _llh_from_gga: no fix */
     double d, m, lo_d, lo_m, h, sep = 0.0;
     if (nf < 9 || strlen(f[1]) < 2 || strlen(f[3]) < 3) return;
-    if (!parse_num(f[1], 2, 0, &d) || !parse_num(f[1] + 2, (int)strlen(f[1]) - 2, 1, &m)) return;
-    if (!parse_num(f[3], 3, 0, &lo_d) || !parse_num(f[3] + 3, (int)strlen(f[3]) - 3, 1, &lo_m)) return;
-    if (!parse_num(f[8], (int)strlen(f[8]), 1, &h)) return;
+    if (!fx_parse_num(f[1], 2, 0, &d) || !fx_parse_num(f[1] + 2, (int)strlen(f[1]) - 2, 1, &m)) return;
+    if (!fx_parse_num(f[3], 3, 0, &lo_d) || !fx_parse_num(f[3] + 3, (int)strlen(f[3]) - 3, 1, &lo_m)) return;
+    if (!fx_parse_num(f[8], (int)strlen(f[8]), 1, &h)) return;
     if (nf < 11) return;                               /* f[10] is read, IndexError -> None */
-    if (f[10][0] && !parse_num(f[10], (int)strlen(f[10]), 1, &sep)) return;
+    if (f[10][0] && !fx_parse_num(f[10], (int)strlen(f[10]), 1, &sep)) return;
     double lat = d + m / 60.0, lon = lo_d + lo_m / 60.0;
     if (!strcmp(f[2], "S")) lat = -lat;
     if (!strcmp(f[4], "W")) lon = -lon;

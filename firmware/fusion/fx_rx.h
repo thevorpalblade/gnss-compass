@@ -43,6 +43,10 @@ void fx_rx_init(fx_rx_t *r, fx_store_t *store);
 /* ReceiverDecoder.feed: every epoch completed by these bytes goes to fn, in order, after the bytes are decoded
  * (if one feed completes two epochs, the first goes when the second starts) */
 void fx_rx_feed(fx_rx_t *r, const uint8_t *data, int n, fx_epoch_fn fn, void *ctx);
+/* Python's float() / int() on an NMEA field, strictly: an optional sign, digits, at most one '.' (allow_dot). Equal to
+ * strtod bit for bit up to 15 significant digits and 22 decimals (NMEA has at most 12 digits), without it: strtod
+ * allocates and keeps state, which core 1 must not. */
+int fx_parse_num(const char *s, int len, int allow_dot, double *v);
 
 typedef void (*fx_pair_fn)(void *ctx, const fx_epoch_t *base, const fx_epoch_t *rover);
 

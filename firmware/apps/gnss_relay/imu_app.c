@@ -14,6 +14,7 @@
 #include "imu.h"
 #include "magcal.h"
 #include "pico/stdlib.h"
+#include "compass_core.h"
 #include "rawimu.h"
 #include "receiver.h"
 #include "settings_flash.h"
@@ -155,6 +156,7 @@ static void on_inertial(const imu_sample_t *s, uint64_t now_us) {
     float g[3], a[3];
     to_boat(s->g, GYRO_SCALE, g);
     to_boat(s->a, ACC_SCALE, a);
+    if (!(flags & RAW_FLAG_PICO_TIME)) cc_imu(t, g, a);   /* GPS-timed only, as compass.fusion.imu_stream */
     float dt = last_us ? (float)(pico - (int64_t)last_us) * 1e-6f : 1.0f / 104.0f;
     if (dt <= 0 || dt > 0.1f) dt = 1.0f / 104.0f;
     last_us = (uint64_t)pico;

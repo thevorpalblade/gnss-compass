@@ -68,8 +68,8 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
 #define UP (32 - SH - FXS_FBITS)
 static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt,
                                 int first) {
-    int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD];
-    int16_t p[FXS_MAXDD];
+    static int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD];   /* off core 1's stack */
+    static int16_t p[FXS_MAXDD];
     int n = e->n;
     double s = c->baseline_m * ONE;
     for (int k = 0; k < n; k++) {
@@ -129,7 +129,8 @@ void fxs_make_rot(const double M[3][3], const double u1[3], fxs_rot_t *r) {
  * differences' geometry, and the tilt loop takes one more multiply (q - cosT p - sinT v). */
 static FX_HOT int epoch_surface_rot(const fxs_cfg_t *c, const fxs_epoch_t *e, const fxs_rot_t *rot,
                                     const uint8_t *maz, const uint8_t *mt, int first) {
-    int32_t ph[FXS_MAXDD], gn[FXS_MAXDD], ge[FXS_MAXDD], gd[FXS_MAXDD], p[FXS_MAXDD], v[FXS_MAXDD];
+    /* static: kept off core 1's small stack (one search runs at a time) */
+    static int32_t ph[FXS_MAXDD], gn[FXS_MAXDD], ge[FXS_MAXDD], gd[FXS_MAXDD], p[FXS_MAXDD], v[FXS_MAXDD];
     int n = e->n;
     double s = c->baseline_m * ONE;
     for (int k = 0; k < n; k++) {                 /* NED, 1/(ONE * 16) cycle per unit */

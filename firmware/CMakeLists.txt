@@ -34,9 +34,11 @@ target_link_libraries(fw_core INTERFACE
 set(RELAY_HOSTNAME gnss-compass)
 add_executable(gnss_relay apps/gnss_relay/main.c apps/gnss_relay/receiver.c apps/gnss_relay/rawimu.c
   apps/gnss_relay/ahrs.c apps/gnss_relay/magcal.c apps/gnss_relay/clockfit.c apps/gnss_relay/commands.c
-  apps/gnss_relay/skdelta.c apps/gnss_relay/imu.c apps/gnss_relay/imu_app.c)
+  apps/gnss_relay/skdelta.c apps/gnss_relay/imu.c apps/gnss_relay/imu_app.c apps/gnss_relay/compass_core.c)
 target_include_directories(gnss_relay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/gnss_relay)
-target_link_libraries(gnss_relay fw_core)
+target_link_libraries(gnss_relay fw_core fx_fusion pico_multicore pico_util)
+# core 1 runs the heading chain (apps/gnss_relay/compass_core.c) on all of scratch X
+target_compile_definitions(gnss_relay PRIVATE PICO_CORE1_STACK_SIZE=0x1000)
 target_compile_definitions(gnss_relay PRIVATE
   CYW43_HOST_NAME=\"${RELAY_HOSTNAME}\" FW_HOSTNAME=\"${RELAY_HOSTNAME}\" "FW_USB_PRODUCT=\"GNSS relay\"")
 pico_enable_stdio_usb(gnss_relay 0)

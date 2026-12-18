@@ -42,7 +42,16 @@ pytest.
 | Core 1 stack, worst chain (GCC `-fstack-usage`: `fx_decode_msm7` 2.1 kB, rotated surface 1.3 kB, solver 0.8 kB, ...) | est. 5–6 kB; the SDK reserves 2 kB |
 
 So core 1 gets its own painted 8 kB stack (measured, then shrunk), and the heap's low-water mark is reported by the
-`compass` status command. If the heap is too tight the trims noted in the spec come first (ephemeris slots 96 → 64,
+`compass` status command.
+
+**As built:** an 8 kB stack in main RAM left only 9.4 kB of heap. Instead, core 1 runs on all 4 kB of scratch X
+(`PICO_CORE1_STACK_SIZE=0x1000`, painted between `__StackOneBottom` and `__StackOneTop`). That needed the filter's
+`flush` scratch and the search's per-satellite arrays to be static, and the gravity update kept out of line; then the
+deepest path from GCC's call graph (`-fcallgraph-info=su`, indirect calls resolved by hand) is 3.26 kB (the epoch step
+through the aid's prediction), and MSM decoding 2.4 kB (measured: 2,376 B with the receivers running indoors). Heap:
+14.5 kB. The call graph also showed `strtod` (newlib: allocates, keeps state) reachable from core 1, in the NMEA
+parsing; it is replaced by `fx_parse_num`, exact against strtod (200,000 random NMEA-shaped numbers). `snprintf` is the
+SDK's wrapped one: no state, no malloc. The status is also written to the USB log once a minute. If the heap is too tight the trims noted in the spec come first (ephemeris slots 96 → 64,
 tracker tables).
 
 ---
@@ -148,14 +157,14 @@ tracker tables).
 - The input queue holds 64 messages (0.6 s of IMU at 104 Hz: 3× the worst 185 ms step). A full queue drops the
   sample and counts it (`queue_try_add`); core 0 never blocks.
 
-- [ ] **Step 1: Failing test for `sk_heading_true`** (wraps into 0..2π, 5 decimals, source `gnss-relay.compass`).
-- [ ] **Step 2: Implement it; run the host tests**: PASS.
-- [ ] **Step 3: Write `compass_core.c`** as above, and the main.c / imu_app.c hooks: `cc_imu` only when the sample's
+- [x] **Step 1: Failing test for `sk_heading_true`** (wraps into 0..2π, 5 decimals, source `gnss-relay.compass`).
+- [x] **Step 2: Implement it; run the host tests**: PASS.
+- [x] **Step 3: Write `compass_core.c`** as above, and the main.c / imu_app.c hooks: `cc_imu` only when the sample's
   flags have no `RAW_FLAG_PICO_TIME` (as the Python's `ImuStream` drops them); `cc_speed` when `rx[0].rmc_new`;
   each loop pass pops results: HEADING → `sk_heading_true` into the SignalK ring.
-- [ ] **Step 4: Build** `scripts/build_firmware.sh`: no warnings. Record `arm-none-eabi-size` and `__end__` (heap
+- [x] **Step 4: Build** `scripts/build_firmware.sh`: no warnings. Record `arm-none-eabi-size` and `__end__` (heap
   start) for the spec.
-- [ ] **Step 5: Commit** "Relay: the heading chain on core 1".
+- [x] **Step 5: Commit** "Relay: the heading chain on core 1".
 
 ### Task 4: on the hardware
 

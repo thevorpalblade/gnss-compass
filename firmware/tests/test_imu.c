@@ -266,6 +266,12 @@ static void test_skdelta(void) {
     CHECK(strstr(b, "\"path\":\"environment.outside.pressure\",\"value\":101325.4") != NULL);
     sk_temperature(b, sizeof b, 296.15f);
     CHECK(strstr(b, "\"path\":\"environment.inside.temperature\",\"value\":296.15") != NULL);
+    /* the heading computed on core 1: its own source, radians in 0..2pi with 6 decimals (as compass/service) */
+    sk_heading_true(b, sizeof b, -90.0);
+    CHECK(strcmp(b, "{\"updates\":[{\"$source\":\"gnss-relay.compass\",\"values\":[{\"path\":"
+                    "\"navigation.headingTrue\",\"value\":4.712389}]}]}\n") == 0);
+    sk_heading_true(b, sizeof b, 360.0);
+    CHECK(strstr(b, "\"value\":0.000000}") != NULL);
 }
 
 static void test_settings(void) {

@@ -186,7 +186,45 @@ static void got_epoch(void *ctx, const fx_epoch_t *ep) {
     fx_pair_add(&comp.pair, (int)(intptr_t)ctx, ep, paired, NULL);
 }
 
+/* fx_parse_num against strtod (and so Python's float()), bit for bit, on NMEA-shaped numbers */
+static void test_parse_num(void) {
+    static const char *fixed[] = {"0", "-0", "+7", "0.0", "-0.000", "4807.038", "01131.000", "545.4", "-12.5",
+                                  "123456789012.345", "0.0000000000000000000001", "99999.99999", "1.", ".5"};
+    char s[40];
+    int bad = 0, n = 0;
+    for (unsigned i = 0; i < sizeof fixed / sizeof *fixed; i++) {
+        double v;
+        n++;
+        if (!fx_parse_num(fixed[i], (int)strlen(fixed[i]), 1, &v) || memcmp(&v, &(double){strtod(fixed[i], NULL)}, 8))
+            bad++, printf("  parse_num(%s) = %.17g, strtod %.17g\n", fixed[i], v, strtod(fixed[i], NULL));
+    }
+    uint64_t x = 88172645463325252ull;                      /* xorshift: digits and dot positions at random */
+    for (int i = 0; i < 200000; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        int nd = 1 + (int)(x % 15), dot = (int)((x >> 8) % (nd + 1)), l = 0;
+        if ((x >> 20) & 1) s[l++] = '-';
+        uint64_t y = x >> 24;
+        for (int k = 0; k < nd; k++) {
+            if (k == dot && k) s[l++] = '.';
+            s[l++] = (char)('0' + y % 10), y /= 10;
+            if (!y) y = x * 2654435761u;
+        }
+        s[l] = 0;
+        double v;
+        n++;
+        if (!fx_parse_num(s, l, 1, &v) || memcmp(&v, &(double){strtod(s, NULL)}, 8)) {
+            if (bad++ < 5) printf("  parse_num(%s) = %.17g, strtod %.17g\n", s, v, strtod(s, NULL));
+        }
+    }
+    printf("parse_num: %d numbers, %d differ from strtod\n", n, bad);
+    CHECK(bad == 0);
+    double v;
+    CHECK(!fx_parse_num("1.2.3", 5, 1, &v) && !fx_parse_num("1.5", 3, 0, &v) && !fx_parse_num("", 0, 1, &v) &&
+          !fx_parse_num("-", 1, 1, &v) && !fx_parse_num("1-2", 3, 1, &v) && !fx_parse_num("1e5", 3, 1, &v));
+}
+
 int main(int argc, char **argv) {
+    test_parse_num();
     int a = 1;
     if (argc > 1 && !strcmp(argv[1], "--c-search")) c_search = 1, a++;
     const char *vpath = a < argc ? argv[a] : VECTORS "/stream_synth.csv";   /* default: the synthetic streams */

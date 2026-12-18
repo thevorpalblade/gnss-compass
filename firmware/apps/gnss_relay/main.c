@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "compass_core.h"
 #include "config.h"
 #include "imu_app.h"
 #include "hardware/irq.h"
@@ -11,6 +12,7 @@
 #include "pico/stdlib.h"
 #include "receiver.h"
 #include "ring.h"
+#include "skdelta.h"
 #include "status.h"
 #include "stream_server.h"
 #include "sys.h"
@@ -75,8 +77,12 @@ static void tenths(char *out, size_t cap, uint32_t ms) {
 
 static void status_cmd(const char *line, char *out, size_t cap) {
     if (imu_app_command(line, out, cap)) return;
+    if (strcmp(line, "compass") == 0) {
+        cc_status(out, cap);
+        return;
+    }
     if (strcmp(line, "status") != 0) {
-        snprintf(out, cap, "commands: status imu truth orient level magcal bootsel reboot\n");
+        snprintf(out, cap, "commands: status compass imu truth orient level magcal bootsel reboot\n");
         return;
     }
     uint32_t now = sys_now_ms();
@@ -109,6 +115,7 @@ int main(void) {
     uart_setup(0, uart0_irq, UART0_IRQ);
     uart_setup(1, uart1_irq, UART1_IRQ);
     imu_app_init();
+    cc_start(&ring[0], &ring[1]);
 
     wifi_chip = net_init();
     if (wifi_chip) {
@@ -119,7 +126,7 @@ int main(void) {
     }
 
     static uint8_t tmp[512];
-    uint32_t last_data_ms = 0;
+    uint32_t last_data_ms = 0, next_cc_log_ms = 10000;
     for (;;) {
         uint32_t now = sys_now_ms();
         sys_feed();
@@ -161,8 +168,29 @@ int main(void) {
         if (rx[0].rmc_new) {
             rx[0].rmc_new = false;
             imu_app_on_rmc(rx[0].rmc, time_us_64());
+            double sog;
+            if (rmc_speed_mps(rx[0].rmc, &sog)) cc_speed(sog);
+        }
+        /* the heading from core 1, as SignalK on the IMU's port */
+        fxn_out_t res;
+        while (cc_pop(&res)) {
+            if (res.kind != FXN_HEADING) continue;
+            char sk[160];
+            size_t len = sk_heading_true(sk, sizeof sk, res.heading_deg);
+            ring_t *skr = imu_app_ring_sk();
+            for (size_t k = 0; k < len; k++) ring_put(skr, (uint8_t)sk[k]);
         }
         imu_app_poll(time_us_64());
+        if ((int32_t)(now - next_cc_log_ms) >= 0) {          /* the compass status on the USB log, once a minute */
+            next_cc_log_ms = now + 60000;
+            static char line[640];
+            cc_status(line, sizeof line);
+            for (char *p = line, *nl; *p; p = nl + 1) {         /* usb_log holds 160 bytes: a line at a time */
+                nl = strchr(p, '\n');
+                if (!nl) break;
+                usb_log("%.*s\n", (int)(nl - p), p);
+            }
+        }
         if (wifi_chip) {
             ss_pump(&srv_raw);
             ss_pump(&srv_sk);

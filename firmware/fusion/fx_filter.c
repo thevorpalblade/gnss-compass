@@ -156,10 +156,12 @@ static void db_body(const fxf_t *f, double b[3]) {
 
 /* -- the lazy covariance ------------------------------------------------------------------------------------ */
 /* P <- Phi P Phi^T + Q(tau): Phi is the identity but for the attitude rows [A B c 0 | 0 (clones)]. */
-static void flush(fxf_t *f) {
+/* Out of line, and with its scratch static, so that core 1's stack stays small (the filter has one instance, on one
+ * core): the update paths reach here from deep in the solver (fxf_predict_baseline). */
+static __attribute__((noinline)) void flush(fxf_t *f) {
     if (f->tau == 0.0) return;
     int n = nstate(f);
-    double X[3][7], col[FXF_N][3];
+    static double X[3][7], col[FXF_N][3];
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 7; j++) {
             double v = f->cv[i] * f->P[6][j];
@@ -369,7 +371,8 @@ static void apply_dx(fxf_t *f, const double *dx) {
 /* res, fp: the window's mean residual and predicted specific force; r0, r1: the means of R's rows 0 and 1 over it.
  * The Jacobian is (mean R^T) skew(-g) R (the Python's _gravity): exact for a boat rolling within the window, and
  * blind to world yaw. skew(-g) has only two nonzero columns, so only R's rows 0 and 1 are summed. */
-static void gravity(fxf_t *f, const double res[3], const double fp[3], const double r0[3], const double r1[3]) {
+static __attribute__((noinline)) void gravity(fxf_t *f, const double res[3], const double fp[3], const double r0[3],
+                                               const double r1[3]) {
     double sum[3] = {res[0] + fp[0], res[1] + fp[1], res[2] + fp[2]};
     if (fabs(norm3(sum) - G0) > f->p.acc_gate) return;
     flush(f);

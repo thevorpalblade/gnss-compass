@@ -33,3 +33,14 @@ size_t sk_temperature(char *out, size_t cap, float kelvin) {
     return done(snprintf(out, cap, HEAD "{\"path\":\"environment.inside.temperature\",\"value\":%.2f}" TAIL, (double)kelvin),
                 cap);
 }
+
+size_t sk_heading_true(char *out, size_t cap, double deg) {
+    double p = fmod(deg, 360.0);
+    if (p < 0) p += 360.0;
+    p *= M_PI / 180.0;
+    if (p >= 2 * M_PI - 5e-7) p = 0.0;      /* would print as 6.283185 */
+    return done(snprintf(out, cap,
+                         "{\"updates\":[{\"$source\":\"gnss-relay.compass\",\"values\":[{\"path\":"
+                         "\"navigation.headingTrue\",\"value\":%.6f}" TAIL, p),
+                cap);
+}
