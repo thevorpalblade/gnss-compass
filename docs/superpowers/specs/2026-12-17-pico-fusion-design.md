@@ -142,8 +142,8 @@ agreement, and the end-to-end heading is scored against the truth.
 3. Orbits, RTCM MSM7/ephemeris decoding, lock monitor, double differences: the C runs from the raw streams
    (done: plan `docs/superpowers/plans/2026-12-17-pico-pipeline.md`, results below).
 4. Filter (cloning, lazy covariance, preintegration), aid (window, screening, rotated stacking), fusion
-   screen. 4a: filter and fusion against the Python filter (done); 4b: the aided solver, exact with the aid
-   replayed (done), then the whole chain against the truth and timed on the Pico (next). Results below.
+   screen. 4a: filter and fusion against the Python filter; 4b: the aided solver, exact with the aid replayed;
+   then the whole chain against the truth, and timed on the Pico (done). Results below.
 5. Integration on core 1 of `gnss_relay`: heading out over the existing SignalK path; measured timing and RAM.
 
 ## Verification
@@ -231,6 +231,18 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   window, the gyro veto, aid-disagree, the tracker's prediction check and aid-mismatch, rotations not ready,
   unconfirmed / confirmed / timeout), and the 2 h recording driven by the Python Fusion (7,188 aided epochs,
   including 4 confirm-disagree). The rotated search matches the Python's rotated surfaces on 5 synthetic stacks.
+- **The whole chain in C** (`tests/test_fx_chain.py`, `tools/make_chain_vectors.py`, `firmware/tests/test_chain.c`):
+  raw receiver bytes and the recorded IMU in, the C's own search, aided solver and filter, nothing from the Python;
+  scored against the truth as the Python's live path is on the same input. 2 h recording, 7,194 epochs (5 s on the
+  host):
+
+  | | true fixes | false fixes tracked / reaching the filter | published | error median / p95 / max |
+  |---|---|---|---|---|
+  | C | 2,747 (+161 unconfirmed) | 117 / 0 | 4,812 | 0.50 / 1.97 / 4.92 deg |
+  | Python | 2,692 (+182 unconfirmed) | 68 / 0 | 4,833 | 0.48 / 2.01 / 4.92 deg |
+
+  The two part at search near-ties and then track on their own (as in phase 2); the C tracks more false fixes, and
+  the filter gates every one, as it does the Python's.
 - **RAM:** filter and fusion 4.5 kB plus 3.1 kB of scratch for the heading reset, solver +0.9 kB (the windowed
   search's result): about 29 kB left next to the relay.
 - **On the Pico** (125 MHz, `search_bench`; a simulated boat still for 3 s, then turning 2 deg/s, fixes 0.3 s late):
