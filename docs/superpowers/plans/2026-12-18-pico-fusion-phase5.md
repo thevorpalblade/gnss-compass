@@ -86,19 +86,19 @@ tracker tables).
     (gated by the filter, or flagged `unconfirmed`): a HEADING with `fused = 0`, the solver's heading.
   - Every 0.1 s of IMU time (`fxn_imu`), while `fxu_heading` gives one: a HEADING with `fused = 1`.
 
-- [ ] **Step 1: The Python reference counts what the service publishes.** In `make_chain_vectors.py` add the
+- [x] **Step 1: The Python reference counts what the service publishes.** In `make_chain_vectors.py` add the
   service's rule to `Score`: count `pub_solver` (epochs where the service would send the solver's heading) and
   `pub_fused` (10 Hz ticks of IMU time with a fused heading), and add both to the `py,` line. Rerun the generator.
-- [ ] **Step 2: Change `test_chain.c` to use `fx_node`** (the failing step: `fx_node.h` does not exist). Score fixes
+- [x] **Step 2: Change `test_chain.c` to use `fx_node`** (the failing step: `fx_node.h` does not exist). Score fixes
   from FIX records and the published heading from HEADING records; check `pub_solver` and `pub_fused` against the
   Python's within 2%.
-- [ ] **Step 3: Run `scripts/test_firmware.sh`**: expect the build to fail on the missing `fx_node.h`.
-- [ ] **Step 4: Write `fx_node.c`**: move the wiring from `test_chain.c` (`paired`, `got_epoch`, the aid only while
+- [x] **Step 3: Run `scripts/test_firmware.sh`**: expect the build to fail on the missing `fx_node.h`.
+- [x] **Step 4: Write `fx_node.c`**: move the wiring from `test_chain.c` (`paired`, `got_epoch`, the aid only while
   `fxu_has_aid`) into it, plus the publish rule. `fx_compass_init` gets the mount via `fx_cfg_default` and the three
   fields.
-- [ ] **Step 5: Run `scripts/test_firmware.sh` and `pytest tests/test_fx_chain.py`**: expect PASS, with the same fix
+- [x] **Step 5: Run `scripts/test_firmware.sh` and `pytest tests/test_fx_chain.py`**: expect PASS, with the same fix
   counts as before (2,747 true, 0 false fed) and the published counts within 2% of the Python's.
-- [ ] **Step 6: Commit** "Firmware: fx_node, the chain's glue as the relay will run it".
+- [x] **Step 6: Commit** "Firmware: fx_node, the chain's glue as the relay will run it".
 
 ### Task 2: speed from the RMC, host-tested
 

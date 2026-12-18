@@ -1,7 +1,7 @@
-/* The whole heading chain in C, end to end (tools/make_chain_vectors.py): the receivers' raw bytes into fx_compass
- * (decoding, geometry, double differences, the C's own search and the aided solver), the recorded IMU into
- * fx_fusion 0.3 s ahead of each epoch, the aid given to the solver once the filter runs (as Fusion.aid). Nothing
- * computed by the Python is used; the fixes and the published heading are scored against the recording's truth
+/* The whole heading chain in C, end to end (tools/make_chain_vectors.py), through fx_node as the relay runs it: the
+ * receivers' raw bytes in (decoding, geometry, double differences, the C's own search and the aided solver), the
+ * recorded IMU 0.3 s ahead of each epoch, the aid given to the solver once the filter runs. Nothing computed by the
+ * Python is used; the fixes and the published heading are scored against the recording's truth
  * as the Python's were (its "py" line), and the C must not do worse.
  * Usage: test_chain <vectors under build/> */
 #include <math.h>
@@ -9,8 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "fx_compass.h"
-#include "fx_fusion.h"
+#include "fx_node.h"
 
 #define WEEK_US (604800LL * 1000000LL)
 #define LATE_US 300000LL       /* the IMU runs this far ahead of each epoch */
@@ -26,9 +25,7 @@ static int fails, checks;
         }                                                                        \
     } while (0)
 
-static fx_compass_t comp;
-static fxu_t fu;
-static fx_aid_t aid;
+static fxn_t node;
 static fx_imu_t *imu;
 static long n_imu, k_imu;
 static int64_t week0_us;
@@ -36,7 +33,7 @@ static double truth[8][4];     /* from tow ms, to tow ms, baseline azimuth, tole
 static int n_truth;
 
 static struct {
-    int epochs, true_, unconfirmed, false_, false_fed, published, n_err, cap_err;
+    int epochs, true_, unconfirmed, false_, false_fed, published, pub_solver, pub_fused, n_err, cap_err;
     double *err;
 } sc;
 
@@ -105,21 +102,23 @@ static void score(const fx_solution_t *sol, int fed, int published, double pub_a
     }
 }
 
-static void paired(void *ctx, const fx_epoch_t *base, const fx_epoch_t *rover) {
+static void on_out(void *ctx, const fxn_out_t *o) {
     (void)ctx;
-    int64_t t_ep = week0_us + (int64_t)base->tow_ms * 1000;
-    while (k_imu < n_imu && imu[k_imu].t_us <= t_ep + LATE_US) fxu_imu(&fu, &imu[k_imu++]);
-    comp.aid = fxu_has_aid(&fu) ? &aid : NULL;          /* Fusion.aid: None until the filter runs */
-    fx_compass_step(&comp, base, rover);
-    fxu_result_t r = fxu_on_solution(&fu, &comp.sol);
+    if (o->kind == FXN_HEADING) {
+        sc.pub_fused += o->fused;
+        sc.pub_solver += !o->fused;
+        return;
+    }
     double h, sg;
-    int pub = fxu_heading(&fu, &h, &sg);
-    score(&comp.sol, r.used && r.r.accepted, pub, pub ? fxf_baseline_azimuth_deg(&fu.filter) : 0.0);
+    int pub = fxu_heading(&node.fu, &h, &sg);
+    score(&node.comp.sol, o->accepted, pub, pub ? fxf_baseline_azimuth_deg(&node.fu.filter) : 0.0);
     sc.epochs++;
 }
 
-static void got_epoch(void *ctx, const fx_epoch_t *ep) {
-    fx_pair_add(&comp.pair, (int)(intptr_t)ctx, ep, paired, NULL);
+/* the IMU runs LATE_US ahead of each epoch: make_chain_vectors.py gives, for each piece of bytes that completes an
+ * epoch, the time the Python had fed the IMU to before stepping it */
+static void imu_until(int64_t t_us) {
+    while (k_imu < n_imu && imu[k_imu].t_us <= t_us) fxn_imu(&node, &imu[k_imu++]);
 }
 
 static int cmp(const void *a, const void *b) {
@@ -191,35 +190,36 @@ int main(int argc, char **argv) {
         printf("%s: no source, IMU or Python score\n", argv[1]);
         return 2;
     }
-    fx_compass_init(&comp, &cfg, NULL, NULL);
-    fxf_params_t p;
-    fxf_params_default(&p);
-    fxu_init(&fu, starboard, offset, 2.0, &p);
-    fxu_aid(&fu, &aid);
+    fxn_mount_t m = {starboard, cfg.baseline_m, offset};
+    fxn_init(&node, &m, on_out, NULL);
     rewind(v);
     while (fgets(line, sizeof line, v)) {
         if (strncmp(line, "feed,", 5)) continue;
         char *q = line + 5;
         int role = (int)strtol(q, &q, 10);
         long s = strtol(q + 1, &q, 10), e = strtol(q + 1, &q, 10);
+        long long to = strtoll(q + 1, &q, 10);
         CHECK(e <= size[role]);
-        fx_rx_feed(&comp.rx[role], data[role] + s, (int)(e - s), got_epoch, (void *)(intptr_t)role);
+        if (to) imu_until(to);
+        fxn_bytes(&node, role, data[role] + s, (int)(e - s));
     }
     fclose(v);
     qsort(sc.err, (size_t)sc.n_err, sizeof *sc.err, cmp);
     double p50 = percentile(sc.err, sc.n_err, 50), p95 = percentile(sc.err, sc.n_err, 95),
            mx = sc.n_err ? sc.err[sc.n_err - 1] : 0.0;
-    const fxu_counts_t *c = &fu.counts;
+    const fxu_counts_t *c = &node.fu.counts;
     printf("%s: %d epochs\n", argv[1], sc.epochs);
     printf("  C:      true=%d,unconfirmed=%d,false=%d,false_fed=%d,gated=%d,accepted=%d,resets=%d,published=%d,"
-           "err_p50=%.4f,err_p95=%.4f,err_max=%.4f\n", sc.true_, sc.unconfirmed, sc.false_, sc.false_fed, c->gated,
-           c->accepted, c->resets, sc.published, p50, p95, mx);
+           "pub_solver=%d,pub_fused=%d,err_p50=%.4f,err_p95=%.4f,err_max=%.4f\n", sc.true_, sc.unconfirmed, sc.false_,
+           sc.false_fed, c->gated, c->accepted, c->resets, sc.published, sc.pub_solver, sc.pub_fused, p50, p95, mx);
     printf("  Python: %s\n", py);
     /* not worse than the Python: no more false fixes reaching the filter, at least as many true fixes and published
      * headings (2% leeway: the two part at near-ties and then track on their own), the error no larger */
     CHECK(sc.false_fed <= metric(py, "false_fed"));
     CHECK(sc.true_ >= 0.98 * metric(py, "true"));
     CHECK(sc.published >= 0.98 * metric(py, "published"));
+    CHECK(sc.pub_fused >= 0.98 * metric(py, "pub_fused"));
+    CHECK(fabs(sc.pub_solver - metric(py, "pub_solver")) <= 0.05 * metric(py, "pub_solver") + 20);
     CHECK(p95 <= metric(py, "err_p95") + 0.25);
     CHECK(mx <= metric(py, "err_max") + 1.0);
     printf("%d checks, %d failures\n", checks, fails);

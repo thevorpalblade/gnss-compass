@@ -51,7 +51,7 @@ target_sources(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_search.c 
   ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_rtcm.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_orbit.c
   ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_rx.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_epoch.c
   ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_compass.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_filter.c
-  ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_fusion.c)
+  ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_fusion.c ${CMAKE_CURRENT_LIST_DIR}/fusion/fx_node.c)
 target_include_directories(fx_fusion INTERFACE ${CMAKE_CURRENT_LIST_DIR}/fusion)
 target_compile_definitions(fx_fusion INTERFACE FX_ON_PICO=1)
 
