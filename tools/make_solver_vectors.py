@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Test vectors for the C solver (firmware/fusion/fx_lsq.c, fx_track.c, fx_solver.c).
 
-Default: synthetic vectors into tests/vectors/ (deterministic; commit them): lsq_cases.csv (compass.lsq) and
-solver_cases.csv (compass.solver scenarios: search, fix, track, slips, reference change, hold, timeout). With
+Default: synthetic vectors into tests/vectors/ (deterministic; commit them): lsq_cases.csv (compass.lsq),
+solver_cases.csv (compass.solver scenarios: search, fix, track, slips, reference change, hold, timeout) and
+stream_synth.csv with its raw streams in stream_synth/ (tools/make_rtcm_synth.py, fed as --stream does). With
 --dataset, a recording is replayed through compass.solver.Solver and every epoch is captured; that sky gives away
 the recording location, so the output must be under build/ (never committed).
 
@@ -15,8 +16,12 @@ solver file, one record per line ('#' lines are comments):
   sol,<tow>,<state>,<heading>,<roll>,<sig h>,<sig r>,<bE>,<bN>,<bU>,<len err>,<n_dd>,<systems>,<ratio>,<flags>
       (none for None; systems as letters; flags joined by ';', last so they may contain commas)
   truth,<from tow ms>,<to tow ms>,<baseline azimuth deg>,<tol deg>   datasets only, from meta.json
+  source,<dataset dir>                  streams only: the raw files (base.rtcm3, rover.rtcm3) the C test reads
+                                        (relative to this file's directory unless absolute)
+  feed,<role>,<start>,<end>             streams only: bytes [start, end) of base (0) or rover (1) go to its decoder;
+                                        the epochs they complete follow
 """
-import argparse, json, math, pathlib, sys
+import argparse, json, math, os, pathlib, sys
 
 import numpy as np
 
@@ -24,12 +29,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 for p in (ROOT, ROOT / "tests", ROOT / "tools"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
+import make_rtcm_synth  # noqa: E402
 import make_search_vectors as msv  # noqa: E402
 import synth  # noqa: E402
 from compass import io, solver as solver_mod  # noqa: E402
 from compass.config import Config  # noqa: E402
 from compass.lsq import solve_baseline  # noqa: E402
 from compass.orbits import EphStore  # noqa: E402
+from compass.receiver import ReceiverDecoder  # noqa: E402
 
 
 def f17(x):
@@ -212,6 +219,59 @@ def dataset(f, path, max_epochs=None):
         f.writelines(truth_lines(meta, t0))
 
 
+CHUNK = 1024
+
+
+def epoch_ends(data: bytes, step: int = 256) -> dict:
+    """tow_ms -> the byte offset by which a ReceiverDecoder has emitted that epoch (fed in step-byte pieces)."""
+    dec, out = ReceiverDecoder(), {}
+    for i in range(0, len(data), step):
+        for ep in dec.feed(data[i:i + step]):
+            out.setdefault(ep.tow_ms, min(len(data), i + step))
+    return out
+
+
+def schedule(data, chunk: int = CHUNK):
+    """The order the two recordings are fed in as a live pair: (role, start, end), role 0 = base, 1 = rover.
+    Both are fed up to the same epoch in turn (as receivers on one clock deliver them), in pieces of at most chunk
+    bytes."""
+    ends = [epoch_ends(x) for x in data]
+    pos = [0, 0]
+    for tow in sorted(set(ends[0]) | set(ends[1])) + [None]:
+        for role in (0, 1):
+            stop = len(data[role]) if tow is None else ends[role].get(tow, pos[role])
+            while pos[role] < stop:
+                a = pos[role]
+                pos[role] = min(stop, a + chunk)
+                yield role, a, pos[role]
+
+
+def stream(f, path, max_epochs=None, chunk=CHUNK, rel_to=None):
+    """A recording as compass.io.live sees it: both byte streams fed in pieces to ReceiverDecoder, epochs paired
+    by io.Pairer, ephemerides arriving as they are received (io.replay instead decodes whole files first)."""
+    d = pathlib.Path(path).resolve()
+    data = [(d / "base.rtcm3").read_bytes(), (d / "rover.rtcm3").read_bytes()]
+    store = EphStore()
+    dec = [ReceiverDecoder(store.add), ReceiverDecoder(store.add)]
+    pairer = io.Pairer()
+    src = os.path.relpath(d, rel_to) if rel_to else str(d)
+    f.write(f"scenario,stream\nsource,{src}\n")
+    t0, n = None, 0
+    with Capture(f) as cap:
+        s = solver_mod.Solver(Config(), store)
+        for role, a, b in schedule(data, chunk):
+            if max_epochs is not None and n >= max_epochs:
+                break
+            f.write(f"feed,{role},{a},{b}\n")
+            for ep in dec[role].feed(data[role][a:b]):
+                for base, rover in pairer.add(("base", "rover")[role], ep):
+                    t0 = base.tow_ms if t0 is None else t0
+                    cap.step(s, base, rover)
+                    n += 1
+    if t0 is not None:
+        f.writelines(truth_lines(json.loads((d / "meta.json").read_text()), t0))
+
+
 def bench_header(path):
     """The synthetic "static" scenario as C data, for the Pico benchmark (firmware/apps/search_bench)."""
     rows, sols = [], []
@@ -248,15 +308,48 @@ def bench_header(path):
     pathlib.Path(path).write_text("\n".join(out) + "\n")
 
 
+def bench_stream_header(path):
+    """The committed synthetic streams' feed order and the Python's states and headings, for the Pico benchmark
+    (the stream bytes themselves are embedded by CMake from tests/vectors/stream_synth/)."""
+    vec = ROOT / "tests/vectors"
+    feeds, states, headings = [], [], []
+    for line in (vec / "stream_synth.csv").read_text().splitlines():
+        f = line.split(",")
+        if f[0] == "feed":
+            feeds.append(tuple(int(x) for x in f[1:4]))
+        elif f[0] == "sol":
+            states.append(f[2])
+            headings.append("NAN" if f[3] == "none" else f[3])
+    sizes = [(vec / "stream_synth" / f"{r}.rtcm3").stat().st_size for r in ("base", "rover")]
+    out = ["/* Generated by tools/make_solver_vectors.py --bench-stream-header from tests/vectors/stream_synth.csv:",
+           " * the synthetic receiver pair (tools/make_rtcm_synth.py, no real location). */", "#pragma once",
+           "#include <math.h>", "#include <stdint.h>",
+           f"#define STREAM_BASE_N {sizes[0]}", f"#define STREAM_ROVER_N {sizes[1]}",
+           "extern const unsigned char stream_base[STREAM_BASE_N], stream_rover[STREAM_ROVER_N];",
+           f"#define STREAM_FEEDS {len(feeds)}",
+           "static const int32_t stream_feed[STREAM_FEEDS][3] = {" + ", ".join("{%d, %d, %d}" % x for x in feeds) + "};",
+           f"#define STREAM_EPOCHS {len(states)}",
+           "static const char *const stream_state[STREAM_EPOCHS] = {" + ", ".join(f'"{s}"' for s in states) + "};",
+           "static const double stream_heading[STREAM_EPOCHS] = {" + ", ".join(headings) + "};"]
+    pathlib.Path(path).write_text("\n".join(out) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", type=pathlib.Path, help="replay this dataset directory")
     ap.add_argument("--out", type=pathlib.Path, help="with --dataset: output file under build/")
     ap.add_argument("--max-epochs", type=int)
+    ap.add_argument("--stream", action="store_true",
+                    help="with --dataset: feed the raw streams as a live receiver pair would (the C test reads them too)")
     ap.add_argument("--bench-header", type=pathlib.Path, help="write the Pico benchmark's scenario here instead")
+    ap.add_argument("--bench-stream-header", type=pathlib.Path,
+                    help="write the Pico benchmark's stream schedule and expectations here instead")
     a = ap.parse_args()
     if a.bench_header:
         bench_header(a.bench_header)
+        return
+    if a.bench_stream_header:
+        bench_stream_header(a.bench_stream_header)
         return
     if a.dataset:
         out = (a.out or pathlib.Path("missing")).resolve()
@@ -265,7 +358,7 @@ def main():
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w") as f:
             f.write("# generated by tools/make_solver_vectors.py --dataset\n")
-            dataset(f, a.dataset, a.max_epochs)
+            (stream if a.stream else dataset)(f, a.dataset, a.max_epochs)
         return
     vec = ROOT / "tests/vectors"
     with open(vec / "lsq_cases.csv", "w") as f:
@@ -274,6 +367,10 @@ def main():
     with open(vec / "solver_cases.csv", "w") as f:
         f.write("# generated by tools/make_solver_vectors.py\n")
         solver_cases(f)
+    make_rtcm_synth.make(vec / "stream_synth", 40)
+    with open(vec / "stream_synth.csv", "w") as f:
+        f.write("# generated by tools/make_solver_vectors.py (streams: tools/make_rtcm_synth.py)\n")
+        stream(f, vec / "stream_synth", rel_to=vec)
 
 
 if __name__ == "__main__":

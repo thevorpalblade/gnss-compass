@@ -1,0 +1,7 @@
+{
+ "description": "synthetic receiver pair (tools/make_rtcm_synth.py): made-up orbits over a made-up place",
+ "truth": {
+  "heading_deg": 352.7,
+  "heading_tol_deg": 1.0
+ }
+}
