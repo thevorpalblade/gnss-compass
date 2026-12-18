@@ -56,7 +56,8 @@ The inner loop compiles to ~13 cycles per candidate per double difference (M0+ l
 post-increment `ldrsh`), not the 6-8 estimated: ~17 ms per epoch; the rest is per-cell overhead (the division by
 the row count calls a flash helper) and ~5.5 ms fixed per search (minima, runner-up). A stack of 5 is 12% of a
 core at 1 Hz. Still available: the second core (~2x), 200 MHz (~1.6x), a reciprocal instead of the division.
-Static RAM of the search: 35.8 KB (`sum` 21.3, `ptab` 13.8, `minbits` 0.7) plus the 3.5 KB `fxs_cfg_t`.
+Static RAM of the search: 35.8 KB (`sum` 21.3, `ptab` 13.8, `minbits` 0.7) plus the 3.5 KB `fxs_cfg_t`; 29.1 KB
+after the 2026-12-18 trims below (azimuth outer, so `ptab` became the 7.1 KB per-tilt `qtab`).
 Equivalence with the Python (tests/test_fx_search.py): 693 searches (12 min) and 1,283 (first 30 min of the 2 h
 dataset), 0 status, decision or far-best mismatches; near-best and stack-spread near-tie differences are listed.
 
@@ -141,6 +142,26 @@ bytes in the same order, with the Python's search rankings replayed:
   pairing 6.4, ephemeris pool 6.9, locks 6.9, double differences 2.9, geometry 2.2, scratch 3.6): 95.6 kB. With the
   relay's 138.4 kB that leaves about 28 kB of the 262 kB (256 KiB) main RAM for phase 4; the stacks are in the
   scratch banks.
+
+### RAM trims (2026-12-18)
+
+Before phase 4, with results unchanged (every host and dataset test still exact against the Python; same counts of
+near-best and near-tie cases in the search comparison):
+
+- **Search loop order:** azimuth outer, tilt inner. One row of the azimuth term (48 `int16`, on the stack) and a
+  per-tilt table of `phi - L sinT gU` (`qtab`, 37 x 48 `int32`, 7.1 kB) replace the 13.8 kB `ptab`: -6.7 kB. The
+  same integer operations in the same number; the inner loop compiles to the same 19 instructions.
+- **Window:** cells outside the search window are no longer computed (nothing reads them). No effect today (the
+  solver searches unwindowed); in phase 4 an aided search costs about its window's share of a full one.
+- **Lock monitor:** an open-addressing hash of (role, slot, code) with 1,024 entries (4.1 kB) instead of a full
+  2 x 192 x 9 table (6.9 kB): -2.8 kB. Like the Python's dict it never forgets; the 2 h recording fills 172
+  entries, a day about 400 (every satellite in view, 2 codes, 2 receivers); past 896 a new key would not be
+  remembered, which `test_rx` counts and requires to be zero.
+- **CRC-24Q table** generated at build time as `const` (flash) instead of filled into RAM at the first call:
+  -1.0 kB (it was not in the 95.6 kB tally above).
+
+Static RAM now: search 29.1, solver 23.8, pipeline 33.2 = 86.1 kB; with the relay's 138.4 kB, about 37.6 kB left
+for phase 4. Not yet timed on the Pico (it was not connected).
 
 ## Follow-ups
 

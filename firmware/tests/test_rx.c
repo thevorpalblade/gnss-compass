@@ -234,6 +234,8 @@ int main(int argc, char **argv) {
            "C %d of %d (%.1f%%), Python %d of %d (%.1f%%)\n",
            st.epochs ? 100.0 * st.same_state / st.epochs : 0.0, st.c_fix, st.py_fix, st.both_fix, st.max_dh,
            st.good[0], st.in_truth[0], 100 * gc, st.good[1], st.in_truth[1], 100 * gp);
+    printf("  lock monitor: %d of %d entries, %d not remembered\n", comp.locks.n, FX_LOCK_MAX, comp.locks.full);
+    CHECK(comp.locks.full == 0);
     CHECK(st.epochs > 0);
     CHECK(st.extra == 0);
     CHECK(st.dd_bad == 0);

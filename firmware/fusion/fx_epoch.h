@@ -5,10 +5,17 @@
 #include "fx_dd.h"
 #include "fx_rx.h"
 
-#define FX_LOCK_NONE 0xFFFF
+
+/* LockMonitor.last as an open-addressing hash of (role, slot, code) -> the previous lock-time indicator. Like the
+ * Python's dict it never forgets. The 2 h recording filled 172 entries; a day sees every satellite in view, about
+ * 100 per receiver with 2 codes each, about 400 entries, well below FX_LOCK_MAX. Past it a new key is not remembered
+ * (its first drop is missed) and full counts the misses. */
+#define FX_LOCK_BITS 10
+#define FX_LOCK_MAX 896                         /* of 1 << FX_LOCK_BITS entries: probes stay short */
 
 typedef struct {
-    uint16_t last[2][FX_NSLOT][FX_NCODE];       /* role, slot, code: the previous lock-time indicator */
+    uint32_t e[1 << FX_LOCK_BITS];              /* (key + 1) << 16 | lock, 0 = empty */
+    uint16_t n, full;
 } fx_locks_t;
 
 typedef struct {                                /* the slipped set: (sat, code) bits */

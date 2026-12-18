@@ -3,14 +3,23 @@
 
 #include <string.h>
 
-void fx_locks_init(fx_locks_t *l) { memset(l, 0xFF, sizeof *l); }
+void fx_locks_init(fx_locks_t *l) { memset(l, 0, sizeof *l); }
 
 void fx_locks_update(fx_locks_t *l, int role, const fx_epoch_t *ep, fx_slips_t *slips) {
     for (int i = 0; i < ep->n; i++) {
         const fx_obs_t *o = &ep->obs[i];
-        uint16_t *prev = &l->last[role][o->slot][o->code];
-        if (*prev != FX_LOCK_NONE && o->lock < *prev) slips->code[o->slot] |= (uint16_t)(1u << o->code);
-        *prev = o->lock;
+        uint32_t key = ((uint32_t)role * FX_NSLOT + o->slot) * FX_NCODE + o->code + 1;
+        uint32_t h = (key * 2654435761u) >> (32 - FX_LOCK_BITS);     /* Fibonacci hashing */
+        while (l->e[h] && l->e[h] >> 16 != key) h = (h + 1) & ((1u << FX_LOCK_BITS) - 1);
+        if (l->e[h]) {
+            if (o->lock < (uint16_t)l->e[h]) slips->code[o->slot] |= (uint16_t)(1u << o->code);
+        } else if (l->n == FX_LOCK_MAX) {
+            l->full++;
+            continue;
+        } else {
+            l->n++;
+        }
+        l->e[h] = key << 16 | o->lock;
     }
 }
 

@@ -15,7 +15,7 @@
 #define HALF (ONE / 2)
 
 static uint32_t sum[FXS_NCELL];              /* the stack's sum of per-epoch mean-square residuals */
-static int16_t ptab[FXS_NAZ][FXS_MAXDD];     /* L (gE sinA + gN cosA), 1/ONE cycle */
+static int32_t qtab[FXS_NTILT][FXS_MAXDD];   /* per tilt row: phi - L sinT gU (+ rounding), 1/(ONE * 2^14) cycle */
 static uint8_t minbits[(FXS_NCELL + 7) / 8];
 
 static double rad(double d) { return d * (PI / 180.0); }
@@ -59,14 +59,17 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
 }
 
 /* One epoch's mean-square fractional residual, added to sum (or replacing it when first); returns the cell of its
- * own minimum inside the window. Integer only: the geometry in 1/(ONE * 16) cycle against Q14 azimuth tables gives
- * ptab; per tilt row, q = phi - L sinT gU (+ rounding) in 1/(ONE * 2^14) cycle, so the inner loop is
- * q - cosT * ptab, whose fractional cycle is its low 22 bits: shift them to the top, sign-extend back down. */
+ * own minimum inside the window. Integer only: the geometry in 1/(ONE * 16) cycle against Q14 azimuth tables gives,
+ * per azimuth, p = L (gE sinA + gN cosA) in 1/ONE cycle; per tilt row, q = phi - L sinT gU (+ rounding) in
+ * 1/(ONE * 2^14) cycle, so the inner loop is q - cosT * p, whose fractional cycle is its low 22 bits: shift them to
+ * the top, sign-extend back down. Azimuth is the outer loop so only one row of p is held (qtab is the smaller
+ * table), and cells outside the window are skipped: nothing reads them (find_minima and the scans stay inside). */
 #define SH 14
 #define UP (32 - SH - FXS_FBITS)
 static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt,
                                 int first) {
-    int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD], q[FXS_MAXDD];
+    int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD];
+    int16_t p[FXS_MAXDD];
     int n = e->n;
     double s = c->baseline_m * ONE;
     for (int k = 0; k < n; k++) {
@@ -75,17 +78,21 @@ static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const 
         gn[k] = (int32_t)lrint(s * 16.0 * e->g[k][1]);
         gu[k] = (int32_t)lrint(s * e->g[k][2]);
     }
-    for (int a = 0; a < FXS_NAZ; a++) {
-        int32_t sa = c->sin_az[a], ca = c->cos_az[a];
-        for (int k = 0; k < n; k++) ptab[a][k] = (int16_t)((ge[k] * sa + gn[k] * ca + (1 << 17)) >> 18);
+    for (int t = 0; t < FXS_NTILT; t++) {
+        if (!mt[t]) continue;
+        int32_t st = c->sin_t[t];
+        for (int k = 0; k < n; k++) qtab[t][k] = (ph[k] << SH) - st * gu[k] + (1 << (SH - 1));
     }
     int best = 0;
     uint32_t bv = UINT32_MAX;
-    for (int t = 0; t < FXS_NTILT; t++) {
-        int32_t ct = c->cos_t[t], st = c->sin_t[t];
-        for (int k = 0; k < n; k++) q[k] = (ph[k] << SH) - st * gu[k] + (1 << (SH - 1));
-        for (int a = 0; a < FXS_NAZ; a++) {
-            const int16_t *p = ptab[a];
+    for (int a = 0; a < FXS_NAZ; a++) {
+        if (!maz[a]) continue;
+        int32_t sa = c->sin_az[a], ca = c->cos_az[a];
+        for (int k = 0; k < n; k++) p[k] = (int16_t)((ge[k] * sa + gn[k] * ca + (1 << 17)) >> 18);
+        for (int t = 0; t < FXS_NTILT; t++) {
+            if (!mt[t]) continue;
+            int32_t ct = c->cos_t[t];
+            const int32_t *q = qtab[t];
             uint32_t acc = 0;
             int k = 0;
             for (; k + 1 < n; k += 2) {      /* unrolled by two: the loop overhead is a third of the work */
@@ -100,7 +107,7 @@ static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const 
             int cell = a * FXS_NTILT + t;
             uint32_t m = n ? acc / (uint32_t)n : 0;
             sum[cell] = first ? m : sum[cell] + m;
-            if (maz[a] && mt[t] && (m < bv || (m == bv && cell < best))) {
+            if (m < bv || (m == bv && cell < best)) {
                 bv = m;
                 best = cell;
             }
