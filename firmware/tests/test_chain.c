@@ -3,7 +3,8 @@
  * recorded IMU 0.3 s ahead of each epoch, the aid given to the solver once the filter runs. Nothing computed by the
  * Python is used; the fixes and the published heading are scored against the recording's truth
  * as the Python's were (its "py" line), and the C must not do worse.
- * Usage: test_chain <vectors under build/> */
+ * Usage: test_chain <vectors under build/> [--dump FILE]
+ *   --dump: every published heading, "fused|solver,<GPS us>,<deg>,<sigma deg>" (tools/compare_pico.py) */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@ static int fails, checks;
     } while (0)
 
 static fxn_t node;
+static FILE *dump;
 static fx_imu_t *imu;
 static long n_imu, k_imu;
 static int64_t week0_us;
@@ -107,6 +109,10 @@ static void on_out(void *ctx, const fxn_out_t *o) {
     if (o->kind == FXN_HEADING) {
         sc.pub_fused += o->fused;
         sc.pub_solver += !o->fused;
+        if (dump)       /* a fused heading is published at its 10 Hz tick of IMU time, the solver's at its epoch */
+            fprintf(dump, "%s,%lld,%.4f,%.4f\n", o->fused ? "fused" : "solver",
+                    (long long)(o->fused ? node.last_tick * FXN_PUB_US : week0_us + (int64_t)o->tow_ms * 1000),
+                    (double)o->heading_deg, (double)o->sigma_deg);
         return;
     }
     double h, sg;
@@ -142,7 +148,11 @@ static double metric(const char *line, const char *name) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        printf("usage: test_chain <vectors from tools/make_chain_vectors.py>\n");
+        printf("usage: test_chain <vectors from tools/make_chain_vectors.py> [--dump FILE]\n");
+        return 2;
+    }
+    if (argc > 3 && !strcmp(argv[2], "--dump") && !(dump = fopen(argv[3], "w"))) {
+        printf("cannot write %s\n", argv[3]);
         return 2;
     }
     FILE *v = fopen(argv[1], "r");
@@ -204,6 +214,7 @@ int main(int argc, char **argv) {
         fxn_bytes(&node, role, data[role] + s, (int)(e - s));
     }
     fclose(v);
+    if (dump) fclose(dump);
     qsort(sc.err, (size_t)sc.n_err, sizeof *sc.err, cmp);
     double p50 = percentile(sc.err, sc.n_err, 50), p95 = percentile(sc.err, sc.n_err, 95),
            mx = sc.n_err ? sc.err[sc.n_err - 1] : 0.0;

@@ -186,11 +186,12 @@ Needs the relay on WiFi with both receivers running and a sky view; the user set
 **Files:**
 - Modify: `tools/capture.py` (`--sk tcp://relay:2104` records `sk.jsonl`, each line with its arrival time)
 - Create: `tools/compare_pico.py` (the Pico's `gnss-relay.compass` headings against a host replay of the same recording)
-- Test: `tests/test_capture_tcp.py` (the new option, with a local TCP server as the existing tests do)
+- Test: `tests/test_capture_tcp.py` (the new option, with a local TCP server as the existing tests do), and
+  `tests/test_compare_pico.py` (a fake capture: the snow-bank recording with the host's own headings as sk.log)
 
-- [ ] **Step 1: Failing test** for `--sk` writing `sk.jsonl`.
-- [ ] **Step 2: Implement; run**: PASS. Commit.
-- [ ] **Step 3: `compare_pico.py`**: runs `test_chain --dump` (an option added here: one line per published heading,
+- [x] **Step 1: Failing test** for `--sk` writing `sk.jsonl`.
+- [x] **Step 2: Implement; run**: PASS. Commit.
+- [x] **Step 3: `compare_pico.py`**: runs `test_chain --dump` (an option added here: one line per published heading,
   with its tow) on the recording and matches the Pico's lines by time; prints agreement statistics.
 
 ### Task 6: docs

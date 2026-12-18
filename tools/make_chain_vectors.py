@@ -82,6 +82,8 @@ def main():
     ap.add_argument("--dataset", type=pathlib.Path, required=True, help="a recording with imu.bin and truth")
     ap.add_argument("--out", type=pathlib.Path, required=True, help="output file, under build/")
     ap.add_argument("--max-epochs", type=int)
+    ap.add_argument("--rover-side", choices=("port", "starboard"), help="when meta.json has none (a new capture)")
+    ap.add_argument("--heading-offset", type=float, help="degrees; default meta.json's, or 0")
     a = ap.parse_args()
     out = a.out.resolve()
     if (ROOT / "build").resolve() not in out.parents:
@@ -89,7 +91,10 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     d = a.dataset.resolve()
     meta = json.loads((d / "meta.json").read_text())
-    side, offset = meta["rover_side"], meta.get("heading_offset_deg", 0.0)
+    side = a.rover_side or meta.get("rover_side")
+    if side is None:
+        ap.error("meta.json has no rover_side: give --rover-side")
+    offset = a.heading_offset if a.heading_offset is not None else meta.get("heading_offset_deg", 0.0)
 
     samples = ImuStream().feed((d / "imu.bin").read_bytes())
     imu_path = out.with_name(out.name + ".imu")
