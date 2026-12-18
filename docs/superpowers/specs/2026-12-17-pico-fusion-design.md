@@ -73,6 +73,9 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
 - Kepler start `E = M + e sin M`, 2-3 Newton steps. Line-of-sight recomputation can be decimated (every ~10 s).
 - Double-difference phases stay in double (about 100 operations per epoch), or exact int64 from the MSM fields.
 - Fixed arrays indexed by satellite number replace the Python dicts.
+- **As built:** doubles with the Python's operations (bit-identical phases and orbits on the host); a fixed
+  ephemeris pool (96) that first drops ephemerides which can never be picked again (toe passed, not their
+  satellite's nearest); no decimation yet (geometry is 8.4 ms per epoch on the Pico, see below).
 
 ### Filter (`compass/fusion/filter.py`)
 
@@ -91,7 +94,8 @@ dataset), 0 status, decision or far-best mismatches; near-best and stack-spread 
    vectors (committed) and dataset vectors (generated into `build/`, never committed), and a Pico benchmark app.
 2. Least squares, validation, tracker and solver state machine in C, fed from Python-exported double differences
    (done: plan `docs/superpowers/plans/2026-12-17-pico-solver.md`, results below).
-3. Orbits, RTCM MSM7/ephemeris decoding, lock monitor, double differences: the C runs from the raw streams.
+3. Orbits, RTCM MSM7/ephemeris decoding, lock monitor, double differences: the C runs from the raw streams
+   (done: plan `docs/superpowers/plans/2026-12-17-pico-pipeline.md`, results below).
 4. Filter (cloning, preintegration), aid (window, screening, rotated stacking), fusion screen.
 5. Integration on core 1 of `gnss_relay`: heading out over the existing SignalK path; measured timing and RAM.
 
@@ -117,6 +121,26 @@ Least squares, validation, tracker and solver state machine in C (`fx_lsq.c`, `f
   headings within 1e-6 deg. A step from SEARCH: mean 57 ms, worst 81 ms (stack of 3); from TRACK: mean 6.7 ms,
   ~4 ms without the cross-check search every 10th epoch (37 ms with it). Static RAM: solver 23.8 KB + search
   35.8 KB = 59.6 KB.
+
+### Phase 3 results (2026-12-18)
+
+The pipeline from raw receiver bytes in C (`fx_rtcm.c`, `fx_orbit.c`, `fx_rx.c`, `fx_epoch.c`, `fx_compass.c`),
+compared with the Python's live path (`ReceiverDecoder.feed` in chunks, `io.Pairer`, `Solver.step`) fed the same
+bytes in the same order, with the Python's search rankings replayed:
+
+- **Exact:** 12 min recording, 727 epochs and 5,401 double differences; 2 h recording, 7,194 epochs and 45,530
+  double differences; synthetic receiver pair (committed, `tools/make_rtcm_synth.py`), 40 epochs including 2
+  without a position, a loss of lock, a new ephemeris, an unhealthy GPS satellite and a BeiDou GEO. Phases bit
+  for bit, lines of sight within 4.4e-16, elevations within 2.8e-14 deg; every Solution the same.
+- **With the C's own search** the results are phase 2's (2 h: C 91.0% of fixes within the truth, Python 92.4%).
+- **On the Pico** (125 MHz, the synthetic pair, 19 satellites, 30 double differences): all 40 states and headings
+  as the Python. Per epoch: decoding 3.8 ms, geometry 8.4 ms (about 0.44 ms per satellite in software double);
+  a step (locks, geometry, double differences, solver) from SEARCH 41 ms mean, 92 ms worst; from TRACK 17 ms mean,
+  48 ms worst (the cross-check search). About 2% of a core while tracking at 1 Hz.
+- **Static RAM** (decimal kB, from `nm` and `sizeof`): search 35.8, solver 23.8, pipeline 36.0 (decoders 6.5,
+  pairing 6.4, ephemeris pool 6.9, locks 6.9, double differences 2.9, geometry 2.2, scratch 3.6): 95.6 kB. With the
+  relay's 138.4 kB that leaves about 28 kB of the 262 kB (256 KiB) main RAM for phase 4; the stacks are in the
+  scratch banks.
 
 ## Follow-ups
 

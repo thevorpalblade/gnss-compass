@@ -60,7 +60,8 @@ python3 tools/make_imu_vectors.py   # after changing compass/imu: regenerate the
 # Flash without the BOOTSEL button (1200-baud touch on the USB log port, then the RPI-RP2 drive)
 scripts/flash_firmware.sh build/firmware/gnss_relay.uf2
 
-# Pico solver experiment (branch feature/pico-fusion): the C search against the Python, and its timing on the Pico
+# Pico solver experiment (branch feature/pico-fusion): the C pipeline (raw bytes -> heading) against the Python
+# on the recordings, and its timing on the Pico (scripts/test_firmware.sh covers the synthetic streams)
 .venv/bin/python -m pytest tests/test_fx_search.py tests/test_fx_solver.py -v -s -p no:asyncio
 scripts/flash_firmware.sh build/firmware/search_bench.uf2   # then read its USB serial port; flash gnss_relay.uf2 back
 
