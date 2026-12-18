@@ -274,6 +274,18 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   ratio test with it. Ideas: ignore epochs whose own best is not clearly separated (own ratio below ~1.1), or
   compare each epoch's surface at the stacked best instead of its argmin. Check with the dataset regressions.
   Until then the C/Python comparison marks such stacks "fragile" (tools/make_search_vectors.py).
+- **Test the roll fixes on the water.** The gravity-update fixes (Done, above) were checked in simulation, and the
+  snow-bank recording hardly rolls. A recording on the water with heel and swell is the missing check, for the
+  Python and the C.
+- **Test the speed input end to end.** The filter takes speed over ground from the RMC (`Fusion.set_speed`,
+  `fxn_speed`), but neither the Python nor the C comparison feeds speed: both replay as if stationary. Feed the RMC
+  speed in `tools/make_chain_vectors.py` and `test_chain.c`, and check on a recording made under way.
+- **Short static sessions barely fix.** On the 12-minute static recording the Python's one fix passed the ratio test
+  at 1.5037 against `ratio_min` 1.5, and the C's does not (phase 2 results, above). Check whether the geometry is
+  just weak there or the threshold is too strict for short sessions; look at it together with the stack-spread rule.
+- **The C tracks more false fixes than the Python** on the snow-bank recording: 117 against 68 (the whole-chain
+  table, above). The filter gates every one, so none is published, but the difference comes from near-tie decisions
+  in the search; recheck it after the stack-spread rule.
 
 ## Phase 5: where it stands (2026-12-18) and what is next
 
