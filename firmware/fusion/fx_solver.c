@@ -8,7 +8,7 @@
 #define WEEK_MS 604800000LL
 
 void fx_cfg_default(fx_cfg_t *c) {
-    *c = (fx_cfg_t){.baseline_m = 0.893, .stack_k = 5, .stack_spread_deg = 10.0, .ratio_min = 1.5,
+    *c = (fx_cfg_t){.baseline_m = 0.893, .stack_k = 5, .stack_agree_ratio = 1.5, .ratio_min = 1.5,
                     .sigma_phase_cyc = 0.02, .sigma_len_m = 0.01, .len_tol_m = 0.03, .res_rms_max_cyc = 0.1,
                     .max_tilt_deg = 45.0, .min_dd = 6, .min_systems = 2, .agree_n = 3, .agree_deg = 2.0,
                     .res_slip_cyc = 0.25, .refix_res_max_cyc = 0.1, .gf_jump_m = 0.05, .hold_min_sats = 5,
@@ -51,7 +51,7 @@ static void to_search(fx_solver_t *s) {
 
 void fx_solver_init(fx_solver_t *s, const fx_cfg_t *cfg) {
     s->cfg = *cfg;
-    fxs_init(&s->scfg, cfg->baseline_m, cfg->min_dd, cfg->stack_spread_deg);
+    fxs_init(&s->scfg, cfg->baseline_m, cfg->min_dd, cfg->stack_agree_ratio);
     s->search = default_search;
     s->search_ctx = NULL;
     fxt_init(&s->tracker, &s->cfg);

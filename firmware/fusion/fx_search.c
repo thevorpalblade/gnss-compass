@@ -20,10 +20,10 @@ static uint8_t minbits[(FXS_NCELL + 7) / 8];
 
 static double rad(double d) { return d * (PI / 180.0); }
 
-void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_spread_deg) {
+void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_agree_ratio) {
     c->baseline_m = baseline_m;
     c->min_dd = min_dd;
-    c->stack_spread_deg = stack_spread_deg;
+    c->stack_agree_ratio = stack_agree_ratio;
     for (int a = 0; a < FXS_NAZ; a++) {
         double A = rad(a * FXS_STEP_DEG);
         c->sin_azd[a] = sin(A);
@@ -59,7 +59,7 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
 }
 
 /* One epoch's mean-square fractional residual, added to sum (or replacing it when first); returns the cell of its
- * own minimum inside the window. Integer only: the geometry in 1/(ONE * 16) cycle against Q14 azimuth tables gives,
+ * own minimum inside the window, and its value in *minv. Integer only: the geometry in 1/(ONE * 16) cycle against Q14 azimuth tables gives,
  * per azimuth, p = L (gE sinA + gN cosA) in 1/ONE cycle; per tilt row, q = phi - L sinT gU (+ rounding) in
  * 1/(ONE * 2^14) cycle, so the inner loop is q - cosT * p, whose fractional cycle is its low 22 bits: shift them to
  * the top, sign-extend back down. Azimuth is the outer loop so only one row of p is held (qtab is the smaller
@@ -67,7 +67,7 @@ static void window_masks(const fxs_window_t *w, uint8_t maz[FXS_NAZ], uint8_t mt
 #define SH 14
 #define UP (32 - SH - FXS_FBITS)
 static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const uint8_t *maz, const uint8_t *mt,
-                                int first) {
+                                int first, uint32_t *minv) {
     static int32_t ph[FXS_MAXDD], ge[FXS_MAXDD], gn[FXS_MAXDD], gu[FXS_MAXDD];   /* off core 1's stack */
     static int16_t p[FXS_MAXDD];
     int n = e->n;
@@ -113,6 +113,7 @@ static FX_HOT int epoch_surface(const fxs_cfg_t *c, const fxs_epoch_t *e, const 
             }
         }
     }
+    *minv = bv;
     return best;
 }
 
@@ -128,7 +129,7 @@ void fxs_make_rot(const double M[3][3], const double u1[3], fxs_rot_t *r) {
 /* epoch_surface for gyro-rotated candidates: per azimuth the two turned vectors (Q14) project the double
  * differences' geometry, and the tilt loop takes one more multiply (q - cosT p - sinT v). */
 static FX_HOT int epoch_surface_rot(const fxs_cfg_t *c, const fxs_epoch_t *e, const fxs_rot_t *rot,
-                                    const uint8_t *maz, const uint8_t *mt, int first) {
+                                    const uint8_t *maz, const uint8_t *mt, int first, uint32_t *minv) {
     /* static: kept off core 1's small stack (one search runs at a time) */
     static int32_t ph[FXS_MAXDD], gn[FXS_MAXDD], ge[FXS_MAXDD], gd[FXS_MAXDD], p[FXS_MAXDD], v[FXS_MAXDD];
     int n = e->n;
@@ -173,7 +174,54 @@ static FX_HOT int epoch_surface_rot(const fxs_cfg_t *c, const fxs_epoch_t *e, co
             }
         }
     }
+    *minv = bv;
     return best;
+}
+
+/* One epoch's value at one cell, by exactly the arithmetic of epoch_surface (for the stacking decision: each
+ * epoch's value at the stack's best). */
+static uint32_t epoch_cell(const fxs_cfg_t *c, const fxs_epoch_t *e, int cell) {
+    int a = cell / FXS_NTILT, t = cell % FXS_NTILT, n = e->n;
+    double s = c->baseline_m * ONE;
+    int32_t sa = c->sin_az[a], ca = c->cos_az[a], st = c->sin_t[t], ct = c->cos_t[t];
+    uint32_t acc = 0;
+    for (int k = 0; k < n; k++) {
+        int32_t ph = (int32_t)lrint((e->phi[k] - floor(e->phi[k])) * ONE) & MASK;
+        int32_t ge = (int32_t)lrint(s * 16.0 * e->g[k][0]), gn = (int32_t)lrint(s * 16.0 * e->g[k][1]);
+        int32_t gu = (int32_t)lrint(s * e->g[k][2]);
+        int32_t q = (ph << SH) - st * gu + (1 << (SH - 1));
+        int16_t p = (int16_t)((ge * sa + gn * ca + (1 << 17)) >> 18);
+        int32_t r = (int32_t)((uint32_t)(q - ct * p) << UP) >> (32 - FXS_FBITS);
+        acc += (uint32_t)(r * r);
+    }
+    return n ? acc / (uint32_t)n : 0;
+}
+
+/* ... and of epoch_surface_rot */
+static uint32_t epoch_cell_rot(const fxs_cfg_t *c, const fxs_epoch_t *e, const fxs_rot_t *rot, int cell) {
+    int a = cell / FXS_NTILT, t = cell % FXS_NTILT, n = e->n;
+    double s = c->baseline_m * ONE;
+    double cd = c->cos_azd[a] * rot->c1 + c->sin_azd[a] * rot->s1;
+    double sd = c->sin_azd[a] * rot->c1 - c->cos_azd[a] * rot->s1;
+    int32_t P[3], V[3];
+    P[0] = (int32_t)lrint((cd * rot->mh[0] - sd * rot->mh[1]) * 16384.0);
+    P[1] = (int32_t)lrint((sd * rot->mh[0] + cd * rot->mh[1]) * 16384.0);
+    P[2] = (int32_t)lrint(rot->mh[2] * 16384.0);
+    V[0] = (int32_t)lrint((cd * rot->mv[0] - sd * rot->mv[1]) * 16384.0);
+    V[1] = (int32_t)lrint((sd * rot->mv[0] + cd * rot->mv[1]) * 16384.0);
+    V[2] = (int32_t)lrint(rot->mv[2] * 16384.0);
+    int32_t ct = c->cos_t[t], st = c->sin_t[t];
+    uint32_t acc = 0;
+    for (int k = 0; k < n; k++) {
+        int32_t ph = (((int32_t)lrint((e->phi[k] - floor(e->phi[k])) * ONE) & MASK) << SH) + (1 << (SH - 1));
+        int32_t gn = (int32_t)lrint(s * 16.0 * e->g[k][1]), ge = (int32_t)lrint(s * 16.0 * e->g[k][0]);
+        int32_t gd = (int32_t)lrint(-s * 16.0 * e->g[k][2]);
+        int32_t p = (gn * P[0] + ge * P[1] + gd * P[2] + (1 << 17)) >> 18;
+        int32_t v = (gn * V[0] + ge * V[1] + gd * V[2] + (1 << 17)) >> 18;
+        int32_t r = (int32_t)((uint32_t)(ph - ct * p - st * v) << UP) >> (32 - FXS_FBITS);
+        acc += (uint32_t)(r * r);
+    }
+    return n ? acc / (uint32_t)n : 0;
 }
 
 /* compass.search.minima: cells <= all 8 neighbours (azimuth wraps, tilt does not; cells outside the window count
@@ -233,23 +281,35 @@ void fxs_search_rot(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, const f
         for (int a = 0; a < FXS_NAZ; a++) maz[a] = 1;
         for (int t = 0; t < FXS_NTILT; t++) mt[t] = 1;
     }
-    int bests[FXS_MAXSTACK];
-    for (int i = 0; i < n; i++)
-        bests[i] = (rot && rot[i] ? epoch_surface_rot(c, stack[i], rot[i], maz, mt, i == 0)
-                                  : epoch_surface(c, stack[i], maz, mt, i == 0)) / FXS_NTILT;
-    /* stacking while the best azimuths disagree (turning) smears the surface: use the current epoch alone */
-    int spread = 0;
-    for (int i = 0; i < n; i++)
-        for (int j = 0; j < n; j++) {
-            int d = abs(bests[i] - bests[j]);
-            if (d > FXS_NAZ - d) d = FXS_NAZ - d;
-            if (d > spread) spread = d;
-        }
-    if (n > 1 && spread * FXS_STEP_DEG > c->stack_spread_deg) {
-        if (rot && rot[n - 1])
-            epoch_surface_rot(c, stack[n - 1], rot[n - 1], maz, mt, 1);
+    uint32_t mins[FXS_MAXSTACK];
+    for (int i = 0; i < n; i++) {
+        if (rot && rot[i])
+            epoch_surface_rot(c, stack[i], rot[i], maz, mt, i == 0, &mins[i]);
         else
-            epoch_surface(c, stack[n - 1], maz, mt, 1);
+            epoch_surface(c, stack[i], maz, mt, i == 0, &mins[i]);
+    }
+    /* compass.search.stack_agrees: stack only while every epoch's value at the stack's best is within
+       stack_agree_ratio (rms) of its own minimum; else (turning smears the stack) use the current epoch alone */
+    int agree = 1;
+    if (n > 1) {
+        int cs = -1;
+        for (int a = 0; a < FXS_NAZ; a++)
+            for (int t = 0; t < FXS_NTILT; t++) {
+                int cell = a * FXS_NTILT + t;
+                if (maz[a] && mt[t] && (cs < 0 || sum[cell] < sum[cs])) cs = cell;
+            }
+        double lim = c->stack_agree_ratio * c->stack_agree_ratio;
+        for (int i = 0; cs >= 0 && i < n && agree; i++) {
+            uint32_t v = rot && rot[i] ? epoch_cell_rot(c, stack[i], rot[i], cs) : epoch_cell(c, stack[i], cs);
+            agree = (double)v <= lim * (double)(mins[i] ? mins[i] : 1);
+        }
+    }
+    if (!agree) {
+        uint32_t m;
+        if (rot && rot[n - 1])
+            epoch_surface_rot(c, stack[n - 1], rot[n - 1], maz, mt, 1, &m);
+        else
+            epoch_surface(c, stack[n - 1], maz, mt, 1, &m);
     }     /* rare: recomputing beats keeping a copy (10.6 KB) */
 
     find_minima(maz, mt);

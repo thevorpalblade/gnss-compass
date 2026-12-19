@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from compass import geo
 from compass.lsq import Fit, solve_baseline
 from compass.validate import check
 
@@ -81,16 +80,24 @@ class Rank:
     ratio: float            # s2 / s1 (inf without s2)
 
 
+def stack_agrees(surfs, cfg) -> bool:
+    """Whether the epochs agree enough to be stacked; else the current one is used alone (turning smears the stack).
+    Every epoch is asked about the stack's best cell: is it within stack_agree_ratio (rms) of the epoch's own
+    minimum? An epoch whose own best is a near-tie between two far cells agrees, where comparing the epochs' best
+    azimuths flipped on its noise; an epoch with a clearly better cell elsewhere does not."""
+    c = int(np.argmin(np.mean(surfs, axis=0)))
+    lim = cfg.stack_agree_ratio ** 2                 # the surfaces are mean squares; the ratio is of rms
+    return all(float(s[c]) <= lim * max(float(np.min(s)), 1e-12) for s in surfs)
+
+
 def rank(surfs, cfg, grid, window=None) -> Rank | None:
     """The stacked surface's best candidate and its ratio; None when the window leaves no candidate.
     firmware/fusion/fx_search.c implements the same ranking."""
     if window is not None:
         m = window_mask(grid, window)
         surfs = [np.where(m, s, np.inf) for s in surfs]
-    if len(surfs) > 1:
-        bests = [grid.az[np.unravel_index(int(np.argmin(s)), grid.shape)[0]] for s in surfs]
-        if geo.circ_spread(bests) > cfg.stack_spread_deg:
-            surfs = surfs[-1:]
+    if len(surfs) > 1 and not stack_agrees(surfs, cfg):
+        surfs = surfs[-1:]
     s = np.sqrt(np.mean(surfs, axis=0)).reshape(grid.shape)
     mins = minima(s)
     mins = mins[np.isfinite(s[mins[:, 0], mins[:, 1]])]

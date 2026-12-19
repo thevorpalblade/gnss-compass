@@ -4,7 +4,7 @@ import synth
 from compass import geo
 from compass.config import Config
 from compass.epochs import form_dd
-from compass.search import Grid, minima, search, surface
+from compass.search import Grid, minima, rank, search, stack_agrees, surface
 
 CFG = Config()
 GRID = Grid(CFG)
@@ -69,7 +69,24 @@ def test_stacking_same_heading_accepted():
     assert res.accepted and geo.angdiff(geo.azimuth_deg(res.fit.b), 200.0) < 0.5
 
 
-def test_stack_spread_rule_falls_back_to_last_epoch():
+def test_near_tie_epoch_does_not_break_the_stack():
+    """Five epochs agree on one cell; one of them, noisy, has a far cell 2% lower than it. Its own best is 150 deg
+    away (the old spread rule dropped the stack on that), but at the stack's best it is within 1.5x of its own
+    minimum: the stack stands."""
+    good = np.full(GRID.shape, 0.09)
+    good[20, 18] = 0.01                               # the true cell, clearly best
+    noisy = np.full(GRID.shape, 0.09)
+    noisy[20, 18] = 0.0102
+    noisy[80, 18] = 0.0100                            # 150 deg away, barely lower
+    surfs = [good.ravel()] * 4 + [noisy.ravel()]
+    assert stack_agrees(surfs, CFG)
+    assert rank(surfs, CFG, GRID).i1 == (20, 18)
+    clear = noisy.copy()
+    clear[80, 18] = 0.004                             # the other cell clearly better: the epochs disagree
+    assert not stack_agrees([good.ravel()] * 4 + [clear.ravel()], CFG)
+
+
+def test_disagreeing_epochs_fall_back_to_the_last():
     sk = synth.sky(6, 0)
     st = []
     for k, az in enumerate([10.0, 120.0, 250.0]):
@@ -81,7 +98,6 @@ def test_stack_spread_rule_falls_back_to_last_epoch():
     assert geo.angdiff(geo.azimuth_deg(res.fit.b), 250.0) < 0.5
 
 
-from compass.search import rank  # noqa: E402
 
 
 def test_rank_matches_search():

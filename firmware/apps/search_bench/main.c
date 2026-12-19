@@ -218,7 +218,7 @@ static void run_stream(void) {
 
 int main(void) {
     stdio_init_all();
-    fxs_init(&cfg, 0.893, 6, 10.0);
+    fxs_init(&cfg, 0.893, 6, 1.5);
     for (;;) {
         sleep_ms(2000);
         printf("fx_search bench: %lu Hz, %d rows per epoch\n", (unsigned long)clock_get_hz(clk_sys),

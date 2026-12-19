@@ -8,7 +8,7 @@ enum { FX_MOUNT_RAW = 0, FX_MOUNT_PORT = 1, FX_MOUNT_STARBOARD = 2 };
 typedef struct {
     double baseline_m;
     int stack_k;
-    double stack_spread_deg, ratio_min;
+    double stack_agree_ratio, ratio_min;
     double sigma_phase_cyc, sigma_len_m, len_tol_m, res_rms_max_cyc, max_tilt_deg;
     int min_dd, min_systems;
     int agree_n;

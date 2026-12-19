@@ -25,7 +25,7 @@ typedef struct {
 typedef struct {
     double baseline_m;          /* Config.baseline_m */
     int min_dd;                 /* Config.min_dd */
-    double stack_spread_deg;    /* Config.stack_spread_deg */
+    double stack_agree_ratio;   /* Config.stack_agree_ratio */
     int32_t sin_az[FXS_NAZ], cos_az[FXS_NAZ];     /* Q14 */
     int32_t cos_t[FXS_NTILT], sin_t[FXS_NTILT];   /* Q14 */
     double sin_azd[FXS_NAZ], cos_azd[FXS_NAZ], sin_td[FXS_NTILT], cos_td[FXS_NTILT];
@@ -58,7 +58,7 @@ typedef struct {
 
 void fxs_make_rot(const double M[3][3], const double u1[3], fxs_rot_t *r);
 
-void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_spread_deg);
+void fxs_init(fxs_cfg_t *c, double baseline_m, int min_dd, double stack_agree_ratio);
 /* stack: oldest first, the last epoch is the current one; win may be NULL. */
 void fxs_search(const fxs_cfg_t *c, const fxs_epoch_t *const *stack, int n, const fxs_window_t *win,
                 fxs_result_t *out);

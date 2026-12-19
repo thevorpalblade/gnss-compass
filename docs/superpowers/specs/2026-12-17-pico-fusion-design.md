@@ -268,12 +268,15 @@ for phase 4. Not yet timed on the Pico (it was not connected).
 - **Pico glue:** `Fusion.aid` is None until the filter starts, so the integration must pass the aid to the solver
   only while `fxu_has_aid()`; `fx_compass_t.aid` is a pointer for that.
 
-- **Make the solver's stack-spread rule robust (Python first, then the C).** `rank()` drops the stack when the
-  per-epoch best azimuths spread over 10 deg, but a single noisy epoch's best can be a near-tie between two far
-  directions (seen: 145 vs 50 deg within 1.5-3%, 2026-12-11 snowbank dataset), so the rule flips on noise and the
-  ratio test with it. Ideas: ignore epochs whose own best is not clearly separated (own ratio below ~1.1), or
-  compare each epoch's surface at the stacked best instead of its argmin. Check with the dataset regressions.
-  Until then the C/Python comparison marks such stacks "fragile" (tools/make_search_vectors.py).
+- **Done (2026-12-19): the stacking rule is robust.** `search.stack_agrees` replaces the spread of per-epoch best
+  azimuths (which flipped on one noisy epoch's near-tie): every epoch is asked whether the stack's best cell is
+  within `stack_agree_ratio` 1.5 (rms) of its own minimum. The C (`fxs_search_rot`) evaluates the same cell per
+  epoch with the surface's own integer arithmetic. Python solver on the snow-bank recording, before -> after:
+  stacks dropped to one epoch 2584 -> 1103 of ~3000, TRACK epochs within 2 deg of truth 2114 -> 2339 (+11%),
+  acquisitions within truth 100 -> 127, false ones 11 -> 14, TRACK epochs over 5 deg off 151 -> 179 (the filter
+  gates them all: 0 false fixes fed). Synthetic boats on a weak sky: acquisitions still 64 -> 96, at 1 deg/s
+  44 -> 76, at 2 deg/s 7 -> 18, none false. Ratios 2 and 3 gave fewer synthetic acquisitions; 1.5 kept.
+  C/Python near-tie cases 11 -> 4 (2 h) and 3 -> 0 (12 min).
 - **Test the roll fixes on the water.** The gravity-update fixes (Done, above) were checked in simulation, and the
   snow-bank recording hardly rolls. A recording on the water with heel and swell is the missing check, for the
   Python and the C.
@@ -281,11 +284,12 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   `fxn_speed`), but neither the Python nor the C comparison feeds speed: both replay as if stationary. Feed the RMC
   speed in `tools/make_chain_vectors.py` and `test_chain.c`, and check on a recording made under way.
 - **Short static sessions barely fix.** On the 12-minute static recording the Python's one fix passed the ratio test
-  at 1.5037 against `ratio_min` 1.5, and the C's does not (phase 2 results, above). Check whether the geometry is
-  just weak there or the threshold is too strict for short sessions; look at it together with the stack-spread rule.
-- **The C tracks more false fixes than the Python** on the snow-bank recording: 117 against 68 (the whole-chain
-  table, above). The filter gates every one, so none is published, but the difference comes from near-tie decisions
-  in the search; recheck it after the stack-spread rule.
+  at 1.5037 against `ratio_min` 1.5, and the C's does not (phase 2 results, above). The new stacking rule did not
+  change this (the C still 0 fixes, the Python 23). Check whether the geometry is just weak there or the threshold
+  is too strict for short sessions.
+- **The C tracks more false fixes than the Python** on the snow-bank recording: 146 against 96 TRACK epochs in
+  the whole chain after the stacking rule (117 against 68 before). The filter gates every one, so none is
+  published. The difference comes from near-tie decisions in the search, followed by each solver's own tracking.
 
 ## Phase 5: where it stands (2026-12-18) and what is next
 

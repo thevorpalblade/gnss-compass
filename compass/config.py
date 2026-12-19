@@ -11,7 +11,8 @@ class Config:
     grid_step_deg: float = 2.5
     max_tilt_deg: float = 45.0
     stack_k: int = 5
-    stack_spread_deg: float = 10.0
+    stack_agree_ratio: float = 1.5       # stack while every epoch's rms at the stack's best is within this of its own
+                                         # minimum (search.stack_agrees)
     ratio_min: float = 1.5
     # least squares / validation
     sigma_phase_cyc: float = 0.02

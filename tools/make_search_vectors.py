@@ -4,7 +4,7 @@ Python's ranking (compass.search.rank). Default: synthetic cases into tests/vect
 (deterministic; commit it). --dataset replays a recording and captures every search the solver makes; that sky
 gives away the recording location, so the output must be under build/ (never committed). --bench-header writes
 the synthetic stack the Pico benchmark (firmware/apps/search_bench) runs."""
-import argparse, itertools, math, pathlib, sys
+import argparse, math, pathlib, sys
 
 import numpy as np
 
@@ -13,7 +13,7 @@ for p in (ROOT, ROOT / "tests"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 import synth  # noqa: E402
-from compass import geo, io, search, solver  # noqa: E402
+from compass import io, search, solver  # noqa: E402
 from compass.fusion import aid  # noqa: E402
 from compass.config import Config  # noqa: E402
 from compass.epochs import form_dd  # noqa: E402
@@ -24,21 +24,23 @@ GRID = search.Grid(CFG)
 OK, COUNT, WINDOW = 0, 1, 2
 
 
-TIE = 1.05     # per-epoch minima within 5% of each other are a coin toss (to float rounding as much as to F bits)
+TIE = 1.05        # an epoch's ratio within 5% of the limit is a coin toss (to float rounding as much as to F bits)
+TIE_CELL = 1.01   # ... and so are stacked cells within 1% of the stack's minimum
 
 
 def fragile(surfs, window) -> bool:
-    """Whether the stack-spread decision in rank() hangs on a near-tie: some choice of each epoch's best azimuth,
-    among azimuths whose best cell is within TIE of that epoch's minimum, decides it the other way."""
+    """Whether the stacking decision in rank() (search.stack_agrees) hangs on a near-tie: taking another stacked
+    cell within TIE_CELL of the best, or moving the limit by TIE either way, decides it the other way."""
     if len(surfs) < 2:
         return False
     m = search.window_mask(GRID, window) if window is not None else np.ones(len(GRID.B), bool)
-    opts = []
-    for s in surfs:
-        per_az = np.where(m, s, np.inf).reshape(GRID.shape).min(axis=1)
-        opts.append(GRID.az[per_az <= TIE * per_az.min()])
-    spreads = {geo.circ_spread(c) > CFG.stack_spread_deg for c in itertools.islice(itertools.product(*opts), 20000)}
-    return len(spreads) > 1
+    ss = [np.where(m, s, np.inf) for s in surfs]
+    mean = np.mean(ss, axis=0)
+    cands = np.flatnonzero(mean <= TIE_CELL * mean.min())[:50]
+    lim = CFG.stack_agree_ratio ** 2
+    mins = [max(float(s.min()), 1e-12) for s in ss]
+    decisions = {all(float(s[c]) <= lm * mn for s, mn in zip(ss, mins)) for c in cands for lm in (lim / TIE, lim * TIE)}
+    return len(decisions) > 1
 
 
 class _Rotation:

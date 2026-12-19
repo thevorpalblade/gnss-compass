@@ -154,7 +154,7 @@ static void test_cell_unit(void) {
 }
 
 int main(int argc, char **argv) {
-    fxs_init(&cfg, 0.893, 6, 10.0);
+    fxs_init(&cfg, 0.893, 6, 1.5);
     test_cell_unit();
     run_file(argc > 1 ? argv[1] : VECTORS "/search_cases.csv", argc <= 1);
     printf("%d checks, %d failures\n", checks, fails);
