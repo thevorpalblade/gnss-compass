@@ -251,8 +251,12 @@ for phase 4. Not yet timed on the Pico (it was not connected).
   the aid's prediction and four rotations 5.7 ms per epoch. A stack of five with four rotated epochs: 185 ms,
   against 121 ms unrotated (1.5x), same cell. The first run's worst fix took 297 ms: the heading acquisition's
   covariance transform (T P T^T with T 14x14, 77,000 software double multiply-adds); T is block-diagonal, so it
-  now uses only T's 3x3 rotation blocks (11 ms). The per-sample cost is about 5x the plan's estimate: a profile is
-  a follow-up, not a need (core 1 has room).
+  now uses only T's 3x3 rotation blocks (11 ms). The per-sample cost is about 5x the plan's estimate. Profiled
+  from the compiled code (2026-12-19): a sample makes ~360 soft double operations, so 0.52 ms is ~180 cycles each,
+  normal for soft-float on the M0+ with flash fetches. `rot_rows` on A, B and J ~135, `prop` ~76, the gravity
+  sums ~70 (a `qmat` per sample), two `qmul` ~56, `qexp` ~24. `qexp`'s divisions by constants are now
+  multiplications (5 of 6 divisions gone). Going further means propagating the Jacobians less often than per
+  sample, a model change in both languages: not worth it at 5.5% of a core.
 
 ## Follow-ups
 
@@ -312,12 +316,12 @@ firmware.**
    `tools/compare_pico.py <capture>`. The two should agree within about 0.1° (the relay's IMU is float32).
 4. **Write the measured numbers here** and close Task 4. If there is stack margin to spare, there is nothing to shrink:
    the stack already fills scratch X.
-5. **Later:**
-   - the mount as a persistent setting instead of `config.h` (needs a settings version bump that keeps the saved
-     compass calibration);
-   - a watchdog for core 1 (today a stall only shows as `STALLED` in the status);
-   - profiling the filter's per-sample cost (0.52 ms, about 5× the estimate);
-   - the robust stack-spread rule (Follow-ups above).
+5. **Done since (2026-12-19), to check on the relay with the rest:**
+   - the mount is a saved setting (settings version 2; a version 1 record still loads, calibration kept), set with
+     `mount starboard|port BASELINE_M OFFSET_DEG` on 2100, which also restarts the chain with it;
+   - core 1 that stops looping for 5 s is reset and relaunched by core 0 (`core 1 restarts` in the status), with the
+     hardware watchdog as the backstop;
+   - the filter's per-sample cost profiled (above), and the robust stacking rule (Follow-ups above).
 
 ### Concerns
 

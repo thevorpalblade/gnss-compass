@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "usb_cdc.h"
 #include "pico/flash.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
@@ -24,7 +25,9 @@ typedef struct {
 extern uint32_t __StackOneBottom, __StackOneTop;
 extern char __end__, __HeapLimit;
 
-static queue_t in_q, out_q;
+static queue_t in_q, out_q, mount_q;
+static fxn_mount_t mount;              /* core 0's copy: the status, and core 1's start */
+static uint32_t launched_ms, restarts; /* core 0 */
 static ring_t *rings[2];
 static fxn_t node;                     /* core 1 only */
 static uint8_t piece[PIECE];
@@ -69,11 +72,15 @@ static void drain_inputs(void) {
 
 static void core1_main(void) {
     flash_safe_execute_core_init();    /* so core 0 can still save the settings to flash */
-    fxn_mount_t m = {COMPASS_STARBOARD, COMPASS_BASELINE_M, COMPASS_HEADING_OFFSET_DEG};
+    fxn_mount_t m = mount;             /* written before the launch, which orders it */
     fxn_init(&node, &m, on_out, NULL);
     uint32_t cur[2] = {ring_head(rings[0]), ring_head(rings[1])};
     for (;;) {
         st.alive_ms = to_ms_since_boot(get_absolute_time());
+        if (queue_try_remove(&mount_q, &m)) {      /* a new mount: start the chain over */
+            fxn_init(&node, &m, on_out, NULL);
+            st.state = -1;
+        }
         drain_inputs();
         /* one piece per receiver per pass: the IMU queue is drained between pieces, so the filter has the samples
            up to now before a piece completes an epoch */
@@ -98,14 +105,41 @@ static void core1_main(void) {
     }
 }
 
-void cc_start(ring_t *base, ring_t *rover) {
-    rings[0] = base;
-    rings[1] = rover;
+static void launch(void) {
     queue_init(&in_q, sizeof(msg_t), COMPASS_IN_QUEUE);
     queue_init(&out_q, sizeof(fxn_out_t), COMPASS_OUT_QUEUE);
+    queue_init(&mount_q, sizeof(fxn_mount_t), 1);
     /* core 1's stack is the SDK's, in scratch X (PICO_CORE1_STACK_SIZE, CMakeLists.txt): painted for the status */
     for (uint32_t *p = &__StackOneBottom; p < &__StackOneTop; p++) *p = PAINT;
+    launched_ms = to_ms_since_boot(get_absolute_time());
+    st.alive_ms = launched_ms;
+    st.state = -1;
     multicore_launch_core1(core1_main);
+}
+
+void cc_start(ring_t *base, ring_t *rover, const fxn_mount_t *m) {
+    rings[0] = base;
+    rings[1] = rover;
+    mount = *m;
+    launch();
+}
+
+void cc_mount(const fxn_mount_t *m) {
+    mount = *m;
+    fxn_mount_t old;
+    queue_try_remove(&mount_q, &old);          /* an older one core 1 has not taken yet is superseded */
+    queue_try_add(&mount_q, &mount);
+}
+
+/* A core 1 that stopped looping (a bug that never returns) is reset and relaunched with a fresh chain, so the relay
+ * itself carries on. The queues are made anew: core 1 may have died holding one's lock. Should core 0 still hang
+ * on a lock it held, core 0 stops feeding the hardware watchdog, which reboots the whole relay. */
+void cc_watch(uint32_t now_ms) {
+    if (now_ms - st.alive_ms < COMPASS_STALL_MS || now_ms - launched_ms < COMPASS_STALL_MS) return;
+    usb_log("compass: core 1 stalled %lu ms, restarting it\n", (unsigned long)(now_ms - st.alive_ms));
+    multicore_reset_core1();
+    restarts++;
+    launch();
 }
 
 void cc_imu(int64_t t_us, const float g[3], const float a[3]) {
@@ -137,14 +171,14 @@ void cc_status(char *out, size_t cap) {
     int s = st.state;
     snprintf(out, cap,
              "compass: core 1 %s (%lu ms ago)  state %s  last epoch %ld  epochs %lu  fixes fed %lu  published %lu\n"
-             "  mount %s  baseline %.3f m  offset %.1f deg\n"
+             "  mount %s  baseline %.3f m  offset %.1f deg  core 1 restarts %lu\n"
              "  epoch step worst %lu ms mean %lu ms  imu step worst %lu us  imu %lu (dropped %lu)  in-queue high %lu/%d"
              "  out dropped %lu\n"
              "  bytes lost base %lu rover %lu  core 1 stack %lu/%d B  heap %lu used of %lu B (free now %lu)\n",
              now - st.alive_ms < 2000 ? "running" : "STALLED", (unsigned long)(now - st.alive_ms),
              s >= 0 && s < 3 ? NAME[s] : "-", (long)st.last_tow, (unsigned long)st.epochs, (unsigned long)st.fed,
-             (unsigned long)st.published, COMPASS_STARBOARD ? "starboard" : "port", COMPASS_BASELINE_M,
-             COMPASS_HEADING_OFFSET_DEG, (unsigned long)(st.worst_bytes_us / 1000),
+             (unsigned long)st.published, mount.starboard ? "starboard" : "port", mount.baseline_m,
+             mount.heading_offset_deg, (unsigned long)restarts, (unsigned long)(st.worst_bytes_us / 1000),
              (unsigned long)(st.n_bytes ? st.sum_bytes_us / st.n_bytes / 1000 : 0), (unsigned long)st.worst_imu_us,
              (unsigned long)st.imu_samples, (unsigned long)imu_dropped, (unsigned long)st.in_high, COMPASS_IN_QUEUE,
              (unsigned long)st.out_dropped, (unsigned long)st.lost[0], (unsigned long)st.lost[1],

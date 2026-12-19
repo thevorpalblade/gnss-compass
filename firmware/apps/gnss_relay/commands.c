@@ -58,7 +58,19 @@ cmd_t cmd_parse(const char *line) {
         c.kind = CMD_MAGCAL_SWING;
     } else if (!strcmp(line, "magcal reset")) {
         c.kind = CMD_MAGCAL_RESET;
-    } else if (!strncmp(line, "truth", 5) || !strncmp(line, "orient", 6) || !strncmp(line, "magcal", 6)) {
+    } else if (!strncmp(line, "mount ", 6)) {
+        char side[16];
+        int used = 0;
+        c.kind = CMD_BAD;
+        /* mount starboard|port BASELINE_M OFFSET_DEG: a baseline from 0.1 to 10 m, an offset within +-180 deg */
+        if (sscanf(line + 6, "%15s %lf %lf%n", side, &c.baseline_m, &c.offset_deg, &used) == 3 && !line[6 + used] &&
+            (!strcmp(side, "starboard") || !strcmp(side, "port")) && c.baseline_m >= 0.1 && c.baseline_m <= 10.0 &&
+            c.offset_deg >= -180.0 && c.offset_deg <= 180.0) {
+            c.kind = CMD_MOUNT;
+            c.starboard = !strcmp(side, "starboard");
+        }
+    } else if (!strncmp(line, "truth", 5) || !strncmp(line, "orient", 6) || !strncmp(line, "magcal", 6) ||
+               !strncmp(line, "mount", 5)) {
         c.kind = CMD_BAD;
     } else {
         c.kind = CMD_NONE;

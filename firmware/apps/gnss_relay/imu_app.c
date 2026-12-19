@@ -424,6 +424,12 @@ static void status(char *out, size_t cap) {
              (unsigned long)truth_ok, (unsigned long)truth_rejected, cfg.dip * 180 / M_PI);
 }
 
+void imu_app_mount(bool *starboard, double *baseline_m, double *offset_deg) {
+    *starboard = cfg.mount_starboard;
+    *baseline_m = cfg.mount_baseline_m;
+    *offset_deg = cfg.mount_offset_deg;
+}
+
 bool imu_app_command(const char *line, char *out, size_t cap) {
     cmd_t c = cmd_parse(line);
     uint64_t now = time_us_64();
@@ -459,6 +465,17 @@ bool imu_app_command(const char *line, char *out, size_t cap) {
         swing_active = true;
         snprintf(out, cap, "magcal swing: turn slowly through a full circle\n");
         break;
+    case CMD_MOUNT: {
+        cfg.mount_starboard = c.starboard;
+        cfg.mount_baseline_m = c.baseline_m;
+        cfg.mount_offset_deg = c.offset_deg;
+        save();
+        fxn_mount_t m = {c.starboard, c.baseline_m, c.offset_deg};
+        cc_mount(&m);
+        snprintf(out, cap, "mount saved: rover to %s, baseline %.3f m, offset %.1f deg; the heading starts over\n",
+                 c.starboard ? "starboard" : "port", c.baseline_m, c.offset_deg);
+        break;
+    }
     case CMD_MAGCAL_RESET:
         cfg.cal_kind = MC_NONE;
         cal_from_settings();
@@ -467,7 +484,8 @@ bool imu_app_command(const char *line, char *out, size_t cap) {
         snprintf(out, cap, "magcal reset\n");
         break;
     default:
-        snprintf(out, cap, "bad command; imu | truth TOW_MS HDG SIGMA VAR | orient x=fwd z=up | level | magcal swing|reset\n");
+        snprintf(out, cap, "bad command; imu | truth TOW_MS HDG SIGMA VAR | orient x=fwd z=up | level | magcal swing|reset"
+                           " | mount starboard|port BASELINE_M OFFSET_DEG\n");
         break;
     }
     return true;

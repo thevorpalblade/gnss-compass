@@ -26,9 +26,7 @@
 
 /* The heading chain on core 1 (apps/gnss_relay/compass_core.c). The mount: rover antenna side, antenna separation,
    and the bow's offset from the baseline's perpendicular (Config.rover_side, baseline_m, heading_offset_deg). */
-#define COMPASS_STARBOARD 1
-#define COMPASS_BASELINE_M 0.893
-#define COMPASS_HEADING_OFFSET_DEG 0.0
+#define COMPASS_STALL_MS 5000u       /* core 1 not looping this long is restarted (worst step ~0.2 s) */
 #define COMPASS_IN_QUEUE 64           /* IMU samples and speed to core 1: 0.6 s at 104 Hz */
 #define COMPASS_OUT_QUEUE 32          /* results back to core 0 */
 /* core 1's stack: all 4 kB of scratch X (PICO_CORE1_STACK_SIZE in CMakeLists.txt). The deepest path, from GCC's

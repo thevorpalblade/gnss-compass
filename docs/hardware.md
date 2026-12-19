@@ -71,13 +71,14 @@ Source in `firmware/` (spec: `docs/superpowers/specs/2026-12-10-pico-relay-desig
   fusion, `firmware/fusion/`, `apps/gnss_relay/compass_core.c`): `navigation.headingTrue` on port 2104 with `$source`
   `gnss-relay.compass` (the Pi service's is `gnss-compass`), the fused heading at 10 Hz once the filter has one, the
   solver's alone before that. Status: `compass` on 2100, and the USB log once a minute (core 1's state, step times,
-  queue, stack and heap use). The mount is compile-time for now, in `firmware/config.h`: `COMPASS_STARBOARD`
-  (rover antenna on the starboard side), `COMPASS_BASELINE_M`, `COMPASS_HEADING_OFFSET_DEG`.
+  queue, stack and heap use, core 1 restarts). The antenna mount is a saved setting: `mount starboard|port
+  BASELINE_M OFFSET_DEG` (default starboard 0.893 0); setting it restarts the heading. A core 1 that stops for
+  5 s is restarted by core 0.
 - Status commands on 2100: `imu`; `orient <axis>=<dir> <axis>=<dir>` (dir fwd/aft/stbd/port/up/down, e.g.
   `x=fwd z=down` for chips facing down with the X arrow forward); `level` (keep still 10 s; refuses more than
   20°, which means `orient` is wrong); `magcal swing` (turn slowly through 1¼ turns); `magcal reset`;
-  `truth TOW_MS HDG SIGMA VAR` (sent by the Pi; `tools/send_truth.py` stands in for it).
-- Orientation, level trim and compass calibration are saved in the last flash sector. A save pauses the CPU
+  `truth TOW_MS HDG SIGMA VAR` (sent by the Pi; `tools/send_truth.py` stands in for it); `mount ...` (above).
+- Orientation, level trim, compass calibration and the antenna mount are saved in the last flash sector. A save pauses the CPU
   for up to ~0.4 s, so a few receiver bytes can be lost at that moment.
 - Measured chip rates (own oscillators): gyro/accel 105.7 Hz, magnetometer 39.3 Hz, barometer 9.3 Hz.
 

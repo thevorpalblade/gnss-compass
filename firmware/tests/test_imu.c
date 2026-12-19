@@ -236,6 +236,16 @@ static void test_commands(void) {
     CHECK(c.kind == CMD_TRUTH && c.tow_ms == 123456789u);
     CHECK(fabsf(c.heading_deg - 182.5f) < 1e-4f && fabsf(c.sigma_deg - 0.4f) < 1e-4f && fabsf(c.variation_deg - 6.2f) < 1e-4f);
     CHECK(cmd_parse("truth 1 2").kind == CMD_BAD);
+    c = cmd_parse("mount port 1.25 -2.5");
+    CHECK(c.kind == CMD_MOUNT && c.starboard == 0 && c.baseline_m == 1.25 && c.offset_deg == -2.5);
+    c = cmd_parse("mount starboard 0.893 0");
+    CHECK(c.kind == CMD_MOUNT && c.starboard == 1 && c.baseline_m == 0.893);
+    CHECK(cmd_parse("mount aft 0.893 0").kind == CMD_BAD);
+    CHECK(cmd_parse("mount port 0.05 0").kind == CMD_BAD);        /* baseline out of range */
+    CHECK(cmd_parse("mount port 0.9 200").kind == CMD_BAD);       /* offset out of range */
+    CHECK(cmd_parse("mount port 0.9").kind == CMD_BAD);
+    CHECK(cmd_parse("mount port 0.9 1 x").kind == CMD_BAD);
+    CHECK(cmd_parse("mount").kind == CMD_BAD);
     c = cmd_parse("orient x=fwd z=up");
     CHECK(c.kind == CMD_ORIENT);
     int8_t want[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
@@ -289,6 +299,33 @@ static void test_settings(void) {
     CHECK(!settings_decode(buf, n, &d));
     memset(buf, 0xFF, sizeof buf);
     CHECK(!settings_decode(buf, sizeof buf, &d));
+    /* the mount round-trips, and defaults to the boat's */
+    settings_default(&s);
+    CHECK(s.mount_starboard == 1 && s.mount_baseline_m == 0.893 && s.mount_offset_deg == 0.0);
+    s.mount_starboard = 0, s.mount_baseline_m = 1.25, s.mount_offset_deg = -2.5;
+    n = settings_encode(&s, buf);
+    CHECK(settings_decode(buf, n, &d) && memcmp(&s, &d, sizeof s) == 0);
+    /* a version 1 record (before the mount) still loads: its calibration kept, the mount the default */
+    static const uint8_t v1[] = {
+        0x47, 0x43, 0x53, 0x31, 0x01, 0x00, 0x4a, 0x00,                                  /* magic, version 1, len */
+        0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff,                            /* orient */
+        0x0a, 0xd7, 0x23, 0x3c, 0x00, 0x00, 0x00, 0x00,                                  /* level pitch 0.01, roll */
+        0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x80, 0x3e, 0x00, 0x00, 0x00, 0x00,          /* A: 0.5 0.25 0 */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00,          /*    0 0.5 0 */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f,          /*    0 0 0.5 */
+        0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00,          /* b: 1 -2 0 */
+        0x00, 0x00, 0x48, 0x42,                                                          /* dip 50 */
+        0x02,                                                                            /* cal_kind MC_TRUTH */
+        0x40, 0xe2, 0x01, 0x00,                                                          /* cal_gps_s 123456 */
+        0x00, 0x00, 0x00, 0x00};                                                         /* CRC, set below */
+    uint8_t rec[sizeof v1];
+    memcpy(rec, v1, sizeof v1);
+    uint32_t crc = settings_crc32(rec, sizeof rec - 4);
+    memcpy(rec + sizeof rec - 4, &crc, 4);
+    CHECK(settings_decode(rec, sizeof rec, &d));
+    CHECK(d.cal_kind == MC_TRUTH && d.A[1] == 0.25f && d.b[1] == -2.0f && d.dip == 50.0f && d.cal_gps_s == 123456);
+    CHECK(fabsf(d.level_pitch - 0.01f) < 1e-9f && d.orient[4] == -1);
+    CHECK(d.mount_starboard == 1 && d.mount_baseline_m == 0.893 && d.mount_offset_deg == 0.0);
 }
 
 int main(void) {

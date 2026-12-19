@@ -33,8 +33,9 @@ static void qmul(const double a[4], const double b[4], double o[4]) {
 static void qexp(const double v[3], double o[4]) {
     double a2 = dot3(v, v), c, s;
     if (a2 < 0.0025) {
-        c = 1.0 - a2 / 8.0 + a2 * a2 / 384.0 - a2 * a2 * a2 / 46080.0;
-        s = 0.5 - a2 / 48.0 + a2 * a2 / 3840.0 - a2 * a2 * a2 / 645120.0;
+        /* Horner, multiplying by the reciprocals: soft-float division is the slowest operation on the M0+ */
+        c = 1.0 + a2 * (-1.0 / 8.0 + a2 * (1.0 / 384.0 - a2 * (1.0 / 46080.0)));
+        s = 0.5 + a2 * (-1.0 / 48.0 + a2 * (1.0 / 3840.0 - a2 * (1.0 / 645120.0)));
     } else {
         double a = sqrt(a2);
         c = cos(a / 2), s = sin(a / 2) / a;

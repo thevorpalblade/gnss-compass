@@ -115,7 +115,11 @@ int main(void) {
     uart_setup(0, uart0_irq, UART0_IRQ);
     uart_setup(1, uart1_irq, UART1_IRQ);
     imu_app_init();
-    cc_start(&ring[0], &ring[1]);
+    fxn_mount_t mount;
+    bool stbd;
+    imu_app_mount(&stbd, &mount.baseline_m, &mount.heading_offset_deg);
+    mount.starboard = stbd;
+    cc_start(&ring[0], &ring[1], &mount);
 
     wifi_chip = net_init();
     if (wifi_chip) {
@@ -130,6 +134,7 @@ int main(void) {
     for (;;) {
         uint32_t now = sys_now_ms();
         sys_feed();
+        cc_watch(now);
         usb_task();
         if (wifi_chip) {
             cyw43_arch_poll();
