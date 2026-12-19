@@ -9,6 +9,7 @@ docs/findings.md scores them).
 
 Output (the recording's sky and position: under build/ only, never committed):
   <out>          text: source,<dataset dir>  mount,<rover side>,<heading offset deg>  imu,<file>
+                 speed,<m/s>: the base's RMC speed over ground, before the next feed (as the service sets it)
                  feed,<role>,<from>,<to>,<t_us>: feed these bytes, the IMU first up to t_us (0: as it is),
                  truth lines (make_solver_vectors.truth_lines), and py,<metric>=<value>,... (the Python's score)
   <out>.imu      binary IMU samples, little-endian: int64 t_us (GPS microseconds), 3 double gyro (rad/s, body
@@ -30,6 +31,7 @@ from compass.fusion.fusion import Fusion  # noqa: E402
 from compass.fusion.imu_stream import ImuStream  # noqa: E402
 from compass.orbits import EphStore  # noqa: E402
 from compass.receiver import ReceiverDecoder  # noqa: E402
+from compass.service import nmea  # noqa: E402
 
 LATE_S = 0.3
 FALSE_DEG = 5.0       # a fix this far from the truth is false (a wrong integer set sits 4-5 deg off or more)
@@ -110,11 +112,18 @@ def main():
     cfg = Config(rover_side=side, heading_offset_deg=offset, baseline_m=meta["baseline_m"])
     s = solver_mod.Solver(cfg, store)
     fu = Fusion(side, offset)
+    nmea_x = nmea.NmeaExtractor()
     lines, score, k, n, t0, last_tick = [], Score([]), 0, 0, None, None
     for role, x, y in msv.schedule(data):
         if a.max_epochs is not None and n >= a.max_epochs:
             break
         imu_to = 0      # the IMU is fed up to here before this piece's bytes (0: the piece completes no epoch)
+        if role == 0:   # compass.service.app.on_bytes: the base's RMC sets the speed before the epochs
+            for snt in nmea_x.feed(data[role][x:y]):
+                v = nmea.rmc_speed_mps(snt)
+                if v is not None:
+                    fu.set_speed(v)
+                    lines.append(f"speed,{v!r}\n")
         for ep in dec[role].feed(data[role][x:y]):
             for base, rover in pairer.add(("base", "rover")[role], ep):
                 if t0 is None:

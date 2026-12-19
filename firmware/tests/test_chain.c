@@ -203,7 +203,16 @@ int main(int argc, char **argv) {
     fxn_mount_t m = {starboard, cfg.baseline_m, offset};
     fxn_init(&node, &m, on_out, NULL);
     rewind(v);
+    int n_speed = 0;
+    double max_speed = 0.0;
     while (fgets(line, sizeof line, v)) {
+        if (!strncmp(line, "speed,", 6)) {      /* the base's RMC speed, where the service sets it */
+            double mps = strtod(line + 6, NULL);
+            fxn_speed(&node, mps);
+            n_speed++;
+            if (mps > max_speed) max_speed = mps;
+            continue;
+        }
         if (strncmp(line, "feed,", 5)) continue;
         char *q = line + 5;
         int role = (int)strtol(q, &q, 10);
@@ -219,7 +228,7 @@ int main(int argc, char **argv) {
     double p50 = percentile(sc.err, sc.n_err, 50), p95 = percentile(sc.err, sc.n_err, 95),
            mx = sc.n_err ? sc.err[sc.n_err - 1] : 0.0;
     const fxu_counts_t *c = &node.fu.counts;
-    printf("%s: %d epochs\n", argv[1], sc.epochs);
+    printf("%s: %d epochs, %d speeds (max %.2f m/s)\n", argv[1], sc.epochs, n_speed, max_speed);
     printf("  C:      true=%d,unconfirmed=%d,false=%d,false_fed=%d,gated=%d,accepted=%d,resets=%d,published=%d,"
            "pub_solver=%d,pub_fused=%d,err_p50=%.4f,err_p95=%.4f,err_max=%.4f\n", sc.true_, sc.unconfirmed, sc.false_,
            sc.false_fed, c->gated, c->accepted, c->resets, sc.published, sc.pub_solver, sc.pub_fused, p50, p95, mx);

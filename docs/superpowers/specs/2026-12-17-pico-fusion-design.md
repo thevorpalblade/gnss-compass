@@ -280,9 +280,10 @@ for phase 4. Not yet timed on the Pico (it was not connected).
 - **Test the roll fixes on the water.** The gravity-update fixes (Done, above) were checked in simulation, and the
   snow-bank recording hardly rolls. A recording on the water with heel and swell is the missing check, for the
   Python and the C.
-- **Test the speed input end to end.** The filter takes speed over ground from the RMC (`Fusion.set_speed`,
-  `fxn_speed`), but neither the Python nor the C comparison feeds speed: both replay as if stationary. Feed the RMC
-  speed in `tools/make_chain_vectors.py` and `test_chain.c`, and check on a recording made under way.
+- **Speed input end to end: fed (2026-12-19), under way still untested.** The chain comparison now feeds the base's
+  RMC speed as the service does (`speed,` lines from `tools/make_chain_vectors.py`, `fxn_speed` in `test_chain.c`):
+  7200 speeds on the snow-bank recording, at most 0.21 m/s of noise, the same scores to four decimals. The
+  centripetal term only matters under way: rerun on a recording made under way.
 - **Short static sessions barely fix.** On the 12-minute static recording the Python's one fix passed the ratio test
   at 1.5037 against `ratio_min` 1.5, and the C's does not (phase 2 results, above). The new stacking rule did not
   change this (the C still 0 fixes, the Python 23). Check whether the geometry is just weak there or the threshold
