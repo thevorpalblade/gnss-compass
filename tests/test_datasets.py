@@ -58,6 +58,7 @@ def test_prepare_trims_cold_start_bogus_tow(tmp_path):
         assert first.split()[:3] == ["2026", "12", "09"], first
 
 
+@pytest.mark.slow
 @needs_rtklib
 def test_afm_outdoor_heading_matches_truth():
     wins = afm.solve(OUTDOOR_12, window=30, max_epochs=300)   # the good first 5 minutes

@@ -1,12 +1,4 @@
-import pathlib, shutil, subprocess
-
-import pytest
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-
-@pytest.mark.skipif(shutil.which("cc") is None, reason="no host C compiler")
-def test_firmware_core_logic():
-    r = subprocess.run(["bash", str(ROOT / "scripts/test_firmware.sh")], capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "0 failures" in r.stdout
+def test_firmware_core_logic(fw_tests):
+    """scripts/test_firmware.sh builds the host C tests and runs them all; the fixture fails if any does (it is
+    skipped while the firmware sources are the same as at the last pass)."""
+    assert (fw_tests / ".passed").exists()

@@ -9,7 +9,8 @@ import pytest
 from compass.imu import frames
 
 HOST = os.environ.get("GNSS_RELAY_HOST")
-pytestmark = pytest.mark.skipif(not HOST, reason="set GNSS_RELAY_HOST to run relay hardware tests")
+pytestmark = [pytest.mark.skipif(not HOST, reason="set GNSS_RELAY_HOST to run relay hardware tests"),
+              pytest.mark.xdist_group("relay")]     # one relay: these run on one worker, in order
 
 
 def status(cmd="imu"):

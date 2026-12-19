@@ -25,8 +25,11 @@ was about 40° off on the same data, so `afm.py` is the method to build on. For 
 
 ```sh
 scripts/build_rtklib.sh                 # convbin, rnx2rtkp, str2str, rtkrcv
-pip install pyserial numpy pytest       # or your distro's packages
-python3 -m pytest -q                    # about 30 s
+pip install -r requirements.txt         # or your distro's packages
+python3 -m pytest -q                    # about 30 s, in parallel (pytest-xdist)
+python3 -m pytest -q --runslow          # also the slow ones: about 1 min, or about 8 min after a change to the
+                                        # Python (their reference files are cached in build/; needs data/)
+python3 -m pytest -n 0 -s tests/...     # one worker, to see a test's printed output
 ```
 
 ## Common tasks
@@ -62,9 +65,9 @@ scripts/flash_firmware.sh build/firmware/gnss_relay.uf2
 
 # Pico solver experiment (branch feature/pico-fusion): the C pipeline (raw bytes -> heading) against the Python
 # on the recordings, and its timing on the Pico (scripts/test_firmware.sh covers the synthetic streams)
-.venv/bin/python -m pytest tests/test_fx_search.py tests/test_fx_solver.py -v -s -p no:asyncio
+.venv/bin/python -m pytest tests/test_fx_search.py tests/test_fx_solver.py --runslow -n 0 -v -s -p no:asyncio
 scripts/flash_firmware.sh build/firmware/search_bench.uf2   # then read its USB serial port; flash gnss_relay.uf2 back
-.venv/bin/python -m pytest tests/test_fx_chain.py -v -s -p no:asyncio   # the whole C chain against the truth
+.venv/bin/python -m pytest tests/test_fx_chain.py --runslow -n 0 -v -s -p no:asyncio   # the whole chain vs the truth
 
 # The heading on the relay itself (core 1): its status, and a capture to compare with a host replay
 printf 'compass\n' | nc -q 2 RELAY_IP 2100

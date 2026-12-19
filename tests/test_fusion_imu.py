@@ -43,10 +43,18 @@ def test_temperature_slope():
 
 
 def test_decoder_is_linear_on_a_large_buffer():
+    """A whole recording file (MBs) in one feed: ten times the data must take about ten times as long, not a
+    hundred. CPU time, so that other work on the machine (parallel tests) does not count."""
     import time
     from compass.imu import frames
     one = frames.encode(frames.INERTIAL, 1, 0, 1, 2, 3, 4, 5, 6)
-    data = one * 200000                                          # about 5 MB, as a whole recording file
-    t = time.time()
-    out = frames.Decoder().feed(data)
-    assert len(out) == 200000 and time.time() - t < 10.0
+
+    def cpu(n):
+        data = one * n
+        t = time.process_time()
+        out = frames.Decoder().feed(data)
+        assert len(out) == n
+        return time.process_time() - t
+
+    small, large = cpu(10000), cpu(100000)                       # 0.25 MB, 2.5 MB
+    assert large < 30.0 * max(small, 1e-3)

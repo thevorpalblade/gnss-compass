@@ -15,6 +15,9 @@ import argparse, json, math, pathlib, subprocess, sys
 
 import numpy as np
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import vcache  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GPS_UNIX_S = 315964800      # 1980-01-06 in unix seconds
 LEAP_S = 18                 # GPS - UTC (as firmware/apps/gnss_relay/receiver.c)
@@ -67,12 +70,11 @@ def main():
         ap.error(f"{d} has no sk.log: capture with --sk tcp://<relay>:2104")
     work = ROOT / "build/fx-vectors"
     vec, dump = work / f"pico_{d.name}.csv", work / f"pico_{d.name}.dump"
-    subprocess.run([sys.executable, str(ROOT / "tools/make_chain_vectors.py"), "--dataset", str(d), "--out", str(vec),
-                    "--rover-side", a.rover_side, "--heading-offset", str(a.heading_offset)]
-                   + (["--max-epochs", str(a.max_epochs)] if a.max_epochs else []), check=True)
-    exe = ROOT / "build/firmware-tests/test_chain"
-    if not exe.exists():
-        subprocess.run(["bash", str(ROOT / "scripts/test_firmware.sh")], check=True, capture_output=True)
+    vcache.run_cached(vec, [ROOT / "tools/make_chain_vectors.py", "--dataset", d, "--out", vec, "--rover-side",
+                            a.rover_side, "--heading-offset", a.heading_offset]
+                      + (["--max-epochs", a.max_epochs] if a.max_epochs else []),
+                      vcache.dataset_files(d), also=[vec.with_name(vec.name + ".imu")])
+    exe = vcache.firmware_tests() / "test_chain"           # built from the current sources
     subprocess.run([str(exe), str(vec), "--dump", str(dump)], capture_output=True)   # its own checks need a truth
 
     relay, host = relay_headings(d / "sk.log"), host_headings(dump)

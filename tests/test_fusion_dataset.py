@@ -12,6 +12,8 @@ from compass.fusion.imu_stream import Sample
 from compass.orbits import EphStore
 from compass.solver import Solver
 
+pytestmark = pytest.mark.slow       # half a minute: the 12-minute recording through the solver and filter
+
 OUT12 = pathlib.Path(__file__).resolve().parent.parent / "data/outdoor/2026-12-09_static-north_12min"
 G0 = 9.80665
 WEEK0 = 2448 * 604800.0

@@ -18,7 +18,8 @@ def utc_sod(tow_ms):
     return (tow_ms // 1000 - 18) % 86400
 
 
-@pytest.mark.parametrize("ds", DATASETS, ids=lambda p: p.name)
+@pytest.mark.parametrize("ds", [pytest.param(d, marks=pytest.mark.slow) if d.name == "2026-12-10_big-window_56min" else d
+                                for d in DATASETS], ids=lambda p: p.name)
 def test_no_false_fixes(ds):
     meta = json.loads((ds / "meta.json").read_text())
     sols = solve.run_dataset(ds, Config())
@@ -35,6 +36,7 @@ def test_outdoor_good_segment_tracks_near_reference():
     assert hd and geo.angdiff(geo.circ_median(hd), 352.7) < 3.0
 
 
+@pytest.mark.slow
 def test_replay_speed():
     ds = DATA / "indoor-hard/2026-12-10_big-window_56min"
     t0 = time.perf_counter()

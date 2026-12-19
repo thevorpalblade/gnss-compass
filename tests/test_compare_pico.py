@@ -4,6 +4,8 @@ import json, math, os, pathlib, subprocess, sys
 
 import pytest
 
+
+pytestmark = pytest.mark.slow       # minutes after a change to the Python (vectors are cached in build/)
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DS = ROOT / "data/outdoor/2026-12-11_snowbank-imu_2h"
 GPS_UNIX_S, LEAP_S = 315964800, 18

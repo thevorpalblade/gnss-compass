@@ -10,22 +10,21 @@ that epoch. While the heading is unknown the C applies the gravity update one sc
 bias sigma a little higher (0.1006 against just under 0.1 deg/s), so the aid's readiness (bias sigma <= 0.1 deg/s)
 can flip for one epoch: its 4 rotations. The limits below hold the differences seen when this was written with
 some margin."""
-import pathlib, re, shutil, subprocess, sys
+import pathlib, re, subprocess
 
 import pytest
+import vcache
 
+
+pytestmark = pytest.mark.slow       # minutes after a change to the Python (vectors are cached in build/)
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build/fx-vectors"
 SNOWBANK = ROOT / "data/outdoor/2026-12-11_snowbank-imu_2h"
 
 
 @pytest.fixture(scope="module")
-def c_fusion():
-    if shutil.which("cc") is None:
-        pytest.skip("no host C compiler")
-    r = subprocess.run(["bash", str(ROOT / "scripts/test_firmware.sh")], capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
-    return ROOT / "build/firmware-tests/test_fusion"
+def c_fusion(fw_tests):
+    return fw_tests / "test_fusion"
 
 
 def compare(binary, vectors) -> dict:
@@ -45,7 +44,7 @@ def compare(binary, vectors) -> dict:
 
 def test_c_fusion_follows_python_on_synthetic_scenarios(c_fusion):
     vec = OUT / "fusion_synth.csv"
-    subprocess.run([sys.executable, str(ROOT / "tools/make_fusion_vectors.py"), "--out", str(vec)], check=True)
+    vcache.run_cached(vec, [ROOT / "tools/make_fusion_vectors.py", "--out", vec])
     res = compare(c_fusion, vec)
     assert len(res) == 13
     for name, s in res.items():
@@ -60,8 +59,8 @@ def test_c_fusion_follows_python_on_the_snowbank_recording(c_fusion):
     if not SNOWBANK.is_dir():
         pytest.skip("recordings are not in the public repo")
     vec = OUT / "fusion_snowbank.csv"
-    subprocess.run([sys.executable, str(ROOT / "tools/make_fusion_vectors.py"), "--dataset", str(SNOWBANK),
-                    "--out", str(vec)], check=True)
+    vcache.run_cached(vec, [ROOT / "tools/make_fusion_vectors.py", "--dataset", SNOWBANK, "--out", vec],
+                      vcache.dataset_files(SNOWBANK))
     s = compare(c_fusion, vec)[SNOWBANK.name]
     assert s["used_diff"] == 0
     assert s["h_p50"] < 0.05 and s["h_p95"] < 0.2
