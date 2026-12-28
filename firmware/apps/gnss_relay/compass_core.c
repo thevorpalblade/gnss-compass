@@ -105,10 +105,10 @@ static void core1_main(void) {
     }
 }
 
+/* time since a stamp core 1 may have written just after core 0 read the clock: signed, so that is not a stall */
+static int32_t since(uint32_t now_ms, uint32_t stamp_ms) { return (int32_t)(now_ms - stamp_ms); }
+
 static void launch(void) {
-    queue_init(&in_q, sizeof(msg_t), COMPASS_IN_QUEUE);
-    queue_init(&out_q, sizeof(fxn_out_t), COMPASS_OUT_QUEUE);
-    queue_init(&mount_q, sizeof(fxn_mount_t), 1);
     /* core 1's stack is the SDK's, in scratch X (PICO_CORE1_STACK_SIZE, CMakeLists.txt): painted for the status */
     for (uint32_t *p = &__StackOneBottom; p < &__StackOneTop; p++) *p = PAINT;
     launched_ms = to_ms_since_boot(get_absolute_time());
@@ -121,6 +121,9 @@ void cc_start(ring_t *base, ring_t *rover, const fxn_mount_t *m) {
     rings[0] = base;
     rings[1] = rover;
     mount = *m;
+    queue_init(&in_q, sizeof(msg_t), COMPASS_IN_QUEUE);         /* once: queue_init allocates */
+    queue_init(&out_q, sizeof(fxn_out_t), COMPASS_OUT_QUEUE);
+    queue_init(&mount_q, sizeof(fxn_mount_t), 1);
     launch();
 }
 
@@ -132,13 +135,21 @@ void cc_mount(const fxn_mount_t *m) {
 }
 
 /* A core 1 that stopped looping (a bug that never returns) is reset and relaunched with a fresh chain, so the relay
- * itself carries on. The queues are made anew: core 1 may have died holding one's lock. Should core 0 still hang
- * on a lock it held, core 0 stops feeding the hardware watchdog, which reboots the whole relay. */
+ * itself carries on. Its old inputs and results are dropped; the mount waiting for it is kept (launch reads
+ * `mount`). Should core 1 have died holding a queue's lock, core 0 hangs here and stops feeding the hardware
+ * watchdog, which reboots the whole relay. */
 void cc_watch(uint32_t now_ms) {
-    if (now_ms - st.alive_ms < COMPASS_STALL_MS || now_ms - launched_ms < COMPASS_STALL_MS) return;
-    usb_log("compass: core 1 stalled %lu ms, restarting it\n", (unsigned long)(now_ms - st.alive_ms));
+    if (since(now_ms, st.alive_ms) < (int32_t)COMPASS_STALL_MS || since(now_ms, launched_ms) < (int32_t)COMPASS_STALL_MS)
+        return;
+    usb_log("compass: core 1 stalled %ld ms, restarting it\n", (long)since(now_ms, st.alive_ms));
     multicore_reset_core1();
     restarts++;
+    msg_t m;
+    fxn_out_t o;
+    fxn_mount_t mt;
+    while (queue_try_remove(&in_q, &m)) {}
+    while (queue_try_remove(&out_q, &o)) {}
+    while (queue_try_remove(&mount_q, &mt)) {}
     launch();
 }
 
@@ -175,7 +186,7 @@ void cc_status(char *out, size_t cap) {
              "  epoch step worst %lu ms mean %lu ms  imu step worst %lu us  imu %lu (dropped %lu)  in-queue high %lu/%d"
              "  out dropped %lu\n"
              "  bytes lost base %lu rover %lu  core 1 stack %lu/%d B  heap %lu used of %lu B (free now %lu)\n",
-             now - st.alive_ms < 2000 ? "running" : "STALLED", (unsigned long)(now - st.alive_ms),
+             since(now, st.alive_ms) < 2000 ? "running" : "STALLED", (unsigned long)(since(now, st.alive_ms) > 0 ? since(now, st.alive_ms) : 0),
              s >= 0 && s < 3 ? NAME[s] : "-", (long)st.last_tow, (unsigned long)st.epochs, (unsigned long)st.fed,
              (unsigned long)st.published, mount.starboard ? "starboard" : "port", mount.baseline_m,
              mount.heading_offset_deg, (unsigned long)restarts, (unsigned long)(st.worst_bytes_us / 1000),

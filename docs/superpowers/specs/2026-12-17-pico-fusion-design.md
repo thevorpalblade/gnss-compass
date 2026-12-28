@@ -322,6 +322,12 @@ firmware.**
    - core 1 that stops looping for 5 s is reset and relaunched by core 0 (`core 1 restarts` in the status), with the
      hardware watchdog as the backstop;
    - the filter's per-sample cost profiled (above), and the robust stacking rule (Follow-ups above).
+   - on the relay over USB (2026-12-28): the first restart check fired on a healthy core 1 (an unsigned time
+     difference went "negative" when core 1 stamped just after core 0 read the clock) and each relaunch leaked the
+     queues' heap; fixed (signed differences, queues made once). Two minutes with no restarts, heap 6,292 B as
+     before. Not yet tried: a real stall, the `mount` command and the saved version 1 settings (both need 2100).
+   - bench with the new stacking rule: 5 epochs 126 ms (was 122), 4 of them rotated 199 ms (was 185), the same
+     answers; filter 0.516 ms per sample.
 
 ### Concerns
 
