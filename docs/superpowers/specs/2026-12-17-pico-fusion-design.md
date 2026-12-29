@@ -325,7 +325,13 @@ firmware.**
    - on the relay over USB (2026-12-28): the first restart check fired on a healthy core 1 (an unsigned time
      difference went "negative" when core 1 stamped just after core 0 read the clock) and each relaunch leaked the
      queues' heap; fixed (signed differences, queues made once). Two minutes with no restarts, heap 6,292 B as
-     before. Not yet tried: a real stall, the `mount` command and the saved version 1 settings (both need 2100).
+     before. Not yet tried: a real stall.
+   - on the relay over WiFi, no antennas (2026-12-29): the saved version 1 settings load with orientation and
+     calibration kept, and `mount` applies at once and survives a reboot. Three TCP clients ran the 14.5 kB heap
+     out, and the SDK's malloc panic hung the relay until the watchdog. Fixed: lwIP's receive pool 24 -> 10 frames
+     (heap 35.9 kB) and `PICO_MALLOC_PANIC=0`. Then six clients plus status polling for 60 s: no stream broken, at
+     least 26 kB free. Still open, needing satellites: the solver-pairing, PPS and truth tests, and heap, stack
+     and step times while core 1 is solving.
    - bench with the new stacking rule: 5 epochs 126 ms (was 122), 4 of them rotated 199 ms (was 185), the same
      answers; filter 0.516 ms per sample.
 

@@ -13,13 +13,16 @@
 #define MEMP_NUM_TCP_PCB_LISTEN 8
 #define MEMP_NUM_UDP_PCB 6
 #define MEMP_NUM_SYS_TIMEOUT (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 4)
-#define PBUF_POOL_SIZE 24
+/* The pool holds received frames only: the relay mostly sends (its TCP data is PBUF_RAM, from the heap), so 10
+ * frames are plenty and the 21 kB saved goes to the heap, which the TCP send buffers need (gnss_relay's core 1
+ * leaves ~35 kB for it). The receive window matches what the pool can hold. */
+#define PBUF_POOL_SIZE 10
 #define LWIP_ARP 1
 #define LWIP_ETHERNET 1
 #define LWIP_ICMP 1
 #define LWIP_RAW 1
 #define TCP_MSS 1460
-#define TCP_WND (8 * TCP_MSS)
+#define TCP_WND (4 * TCP_MSS)
 #define TCP_SND_BUF (4 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_NETIF_STATUS_CALLBACK 1

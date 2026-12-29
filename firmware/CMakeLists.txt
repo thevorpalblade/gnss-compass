@@ -39,6 +39,8 @@ target_include_directories(gnss_relay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/gns
 target_link_libraries(gnss_relay fw_core fx_fusion pico_multicore pico_util)
 # core 1 runs the heading chain (apps/gnss_relay/compass_core.c) on all of scratch X
 target_compile_definitions(gnss_relay PRIVATE PICO_CORE1_STACK_SIZE=0x1000)
+# out of heap, malloc returns NULL (lwIP then waits to send) instead of halting the relay until the watchdog
+target_compile_definitions(gnss_relay PRIVATE PICO_MALLOC_PANIC=0)
 target_compile_definitions(gnss_relay PRIVATE
   CYW43_HOST_NAME=\"${RELAY_HOSTNAME}\" FW_HOSTNAME=\"${RELAY_HOSTNAME}\" "FW_USB_PRODUCT=\"GNSS relay\"")
 pico_enable_stdio_usb(gnss_relay 0)
